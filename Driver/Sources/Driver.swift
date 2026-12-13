@@ -58,6 +58,8 @@ nonisolated(unsafe) private var gHost: AudioServerPlugInHostRef?
 nonisolated(unsafe) private var gRegion: UnsafeMutableRawPointer?
 nonisolated(unsafe) private var gRegionSize: UInt64 = 0
 nonisolated(unsafe) private var gMemoryEntry: mach_port_t = 0
+nonisolated(unsafe) private var gWriterSession: mach_port_t = 0
+nonisolated(unsafe) private var gRing: SPSCFloatRing?
 nonisolated(unsafe) private var gMachReceiveSource: DispatchSourceMachReceive?
 
 private let gIOCount = allocU64(0)
@@ -313,6 +315,7 @@ private func openRingAndMachService() {
     gRegionSize = size
     gMemoryEntry = entry
     _ = SPSCFloatRing.initializeHeader(ptr.assumingMemoryBound(to: SVShmHeader.self))
+    gRing = SPSCFloatRing(region: ptr)
     gLog.info("anonymous ring \(size) bytes")
 
     var service: UInt32 = 0
@@ -323,7 +326,9 @@ private func openRingAndMachService() {
     }
     let source = DispatchSource.makeMachReceiveSource(port: service, queue: DispatchQueue.global(qos: .utility))
     source.setEventHandler {
-        _ = sv_mach_server_handle_one(service, gMemoryEntry, gRegionSize)
+        _ = withUnsafeMutablePointer(to: &gWriterSession) { lease in
+            sv_mach_server_handle_one(service, gMemoryEntry, gRegionSize, lease)
+        }
     }
     source.resume()
     gMachReceiveSource = source
@@ -657,7 +662,10 @@ private func doIO(opID: UInt32, frames: UInt32, buffer: UnsafeMutableRawPointer?
         memset(buffer, 0, frameCount * channels * MemoryLayout<Float32>.size)
         return noErr
     }
-    let ring = SPSCFloatRing(region: region)
+    guard let ring = gRing else {
+        memset(buffer, 0, frameCount * channels * MemoryLayout<Float32>.size)
+        return noErr
+    }
     ring.readInterleaved(into: dst, frames: frameCount, channels: channels)
     return noErr
 }

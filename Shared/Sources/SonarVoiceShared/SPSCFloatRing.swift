@@ -14,14 +14,15 @@ public struct SPSCFloatRing: @unchecked Sendable {
     public let capacity: Int
     public let mask: Int
 
+    /// Geometry is the compile-time `SV_RING_CAPACITY_FRAMES`. Never read
+    /// `header.ringCapacityFrames`: that field lives in the RW mapping and a
+    /// hostile client can store a non-power-of-two or huge value that would
+    /// trap `Int(...)` or index past the allocated ring inside `coreaudiod`.
     public init(region: UnsafeMutableRawPointer) {
         header = region.assumingMemoryBound(to: SVShmHeader.self)
         samples = sv_ring_base(region)
-        let cap = Int(header.pointee.ringCapacityFrames == 0
-            ? SV_RING_CAPACITY_FRAMES
-            : header.pointee.ringCapacityFrames)
-        capacity = cap
-        mask = cap - 1
+        capacity = Int(SV_RING_CAPACITY_FRAMES)
+        mask = capacity - 1
     }
 
     /// Idempotent. Uses a CAS on `magic` so a second opener never zeros a live header.

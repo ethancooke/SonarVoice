@@ -23,6 +23,7 @@ let package = Package(
             ],
             linkerSettings: [
                 .linkedFramework("Security"),
+                .linkedFramework("CoreFoundation"),
             ]
         ),
         .target(

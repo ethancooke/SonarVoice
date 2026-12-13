@@ -8,12 +8,21 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
 
 #define SV_MACH_CLIENT_TIMEOUT_MS 2000
 
 typedef struct {
     mach_msg_header_t header;
+    mach_msg_body_t body;
+    mach_msg_port_descriptor_t session;
+} sv_mach_client_request_t;
+
+typedef struct {
+    mach_msg_header_t header;
+    mach_msg_body_t body;
+    mach_msg_port_descriptor_t session;
     mach_msg_audit_trailer_t trailer;
 } sv_mach_request_t;
 
@@ -28,6 +37,93 @@ typedef struct {
     mach_msg_header_t header;
     int32_t status;
 } sv_mach_error_reply_t;
+
+int sv_team_id_policy(int self_info_ok, int self_adhoc, const char *self_team, const char *guest_team) {
+    if (!self_info_ok) {
+        return 0;
+    }
+    if (self_adhoc) {
+        return 1;
+    }
+    if (self_team == NULL || self_team[0] == '\0' || guest_team == NULL || guest_team[0] == '\0') {
+        return 0;
+    }
+    return strcmp(self_team, guest_team) == 0 ? 1 : 0;
+}
+
+int sv_port_is_live_send(unsigned int port) {
+    if (port == MACH_PORT_NULL) {
+        return 0;
+    }
+    mach_port_type_t type = 0;
+    if (mach_port_type(mach_task_self(), port, &type) != KERN_SUCCESS) {
+        return 0;
+    }
+    if ((type & MACH_PORT_TYPE_DEAD_NAME) != 0) {
+        return 0;
+    }
+    return ((type & MACH_PORT_TYPE_SEND) != 0 || (type & MACH_PORT_TYPE_SEND_ONCE) != 0) ? 1 : 0;
+}
+
+int sv_writer_lease_try_acquire(unsigned int *lease_port, unsigned int client_send) {
+    if (lease_port == NULL || client_send == MACH_PORT_NULL) {
+        return KERN_INVALID_ARGUMENT;
+    }
+    if (sv_port_is_live_send(*lease_port)) {
+        return SV_KERN_WRITER_BUSY;
+    }
+    if (*lease_port != MACH_PORT_NULL) {
+        mach_port_deallocate(mach_task_self(), *lease_port);
+        *lease_port = MACH_PORT_NULL;
+    }
+    *lease_port = client_send;
+    return KERN_SUCCESS;
+}
+
+int sv_session_port_pair(unsigned int *out_recv, unsigned int *out_send_copy) {
+    if (out_recv == NULL || out_send_copy == NULL) {
+        return KERN_INVALID_ARGUMENT;
+    }
+    mach_port_t recv = MACH_PORT_NULL;
+    kern_return_t kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &recv);
+    if (kr != KERN_SUCCESS) {
+        return kr;
+    }
+    kr = mach_port_insert_right(mach_task_self(), recv, recv, MACH_MSG_TYPE_MAKE_SEND);
+    if (kr != KERN_SUCCESS) {
+        mach_port_destroy(mach_task_self(), recv);
+        return kr;
+    }
+    mach_port_t send = MACH_PORT_NULL;
+    mach_msg_type_name_t acquired = 0;
+    kr = mach_port_extract_right(mach_task_self(), recv, MACH_MSG_TYPE_COPY_SEND, &send, &acquired);
+    if (kr != KERN_SUCCESS) {
+        mach_port_destroy(mach_task_self(), recv);
+        return kr;
+    }
+    *out_recv = recv;
+    *out_send_copy = send;
+    return KERN_SUCCESS;
+}
+
+void sv_session_port_destroy(unsigned int recv) {
+    if (recv != MACH_PORT_NULL) {
+        mach_port_destroy(mach_task_self(), recv);
+    }
+}
+
+static void sv_cfstring_copy(CFStringRef string, char *buf, size_t buf_len) {
+    if (buf == NULL || buf_len == 0) {
+        return;
+    }
+    buf[0] = '\0';
+    if (string == NULL) {
+        return;
+    }
+    if (!CFStringGetCString(string, buf, (CFIndex)buf_len, kCFStringEncodingUTF8)) {
+        buf[0] = '\0';
+    }
+}
 
 static bool sv_sender_allowed(audit_token_t token) {
     CFDataRef auditData = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)&token, (CFIndex)sizeof(token));
@@ -59,38 +155,38 @@ static bool sv_sender_allowed(audit_token_t token) {
     }
 
     CFDictionaryRef selfInfo = NULL;
-    CFDictionaryRef guestInfo = NULL;
-    SecCodeCopySigningInformation(self, kSecCSSigningInformation, &selfInfo);
-    SecCodeCopySigningInformation(guest, kSecCSSigningInformation, &guestInfo);
+    OSStatus infost = SecCodeCopySigningInformation(self, kSecCSSigningInformation, &selfInfo);
     CFRelease(self);
+    if (infost != errSecSuccess || selfInfo == NULL) {
+        CFRelease(guest);
+        return false;
+    }
+
+    CFDictionaryRef guestInfo = NULL;
+    SecCodeCopySigningInformation(guest, kSecCSSigningInformation, &guestInfo);
     CFRelease(guest);
 
-    CFStringRef selfTeam = NULL;
-    CFStringRef guestTeam = NULL;
-    if (selfInfo != NULL) {
-        selfTeam = (CFStringRef)CFDictionaryGetValue(selfInfo, kSecCodeInfoTeamIdentifier);
+    uint32_t flags = 0;
+    CFNumberRef flagsNum = (CFNumberRef)CFDictionaryGetValue(selfInfo, kSecCodeInfoFlags);
+    if (flagsNum != NULL) {
+        CFNumberGetValue(flagsNum, kCFNumberSInt32Type, &flags);
     }
+    const int adhoc = ((flags & (uint32_t)kSecCodeSignatureAdhoc) != 0) ? 1 : 0;
+
+    char selfTeam[64] = {0};
+    char guestTeam[64] = {0};
+    sv_cfstring_copy((CFStringRef)CFDictionaryGetValue(selfInfo, kSecCodeInfoTeamIdentifier), selfTeam, sizeof(selfTeam));
     if (guestInfo != NULL) {
-        guestTeam = (CFStringRef)CFDictionaryGetValue(guestInfo, kSecCodeInfoTeamIdentifier);
+        sv_cfstring_copy((CFStringRef)CFDictionaryGetValue(guestInfo, kSecCodeInfoTeamIdentifier), guestTeam, sizeof(guestTeam));
     }
-
-    bool ok = false;
-    if (selfTeam != NULL && guestTeam != NULL) {
-        ok = CFEqual(selfTeam, guestTeam);
-    } else if (selfTeam == NULL) {
-        // Driver is unsigned / ad-hoc (CI, `codesign -`). Team ID matching
-        // cannot work; the Mach lookup is still not a world-writable POSIX
-        // object. Developer ID builds require a matching Team ID.
-        ok = true;
-    }
-
-    if (selfInfo != NULL) {
-        CFRelease(selfInfo);
-    }
+    CFRelease(selfInfo);
     if (guestInfo != NULL) {
         CFRelease(guestInfo);
     }
-    return ok;
+
+    const char *selfPtr = (selfTeam[0] == '\0') ? NULL : selfTeam;
+    const char *guestPtr = (guestTeam[0] == '\0') ? NULL : guestTeam;
+    return sv_team_id_policy(1, adhoc, selfPtr, guestPtr) != 0;
 }
 
 int sv_ring_region_allocate(void **out_ptr, uint64_t *out_size, unsigned int *out_memory_entry) {
@@ -188,7 +284,10 @@ static void sv_send_error(mach_port_t reply_port, mach_msg_bits_t remote_bits, i
              MACH_PORT_NULL, 100, MACH_PORT_NULL);
 }
 
-int sv_mach_server_handle_one(unsigned int service_port, unsigned int memory_entry, uint64_t byte_count) {
+int sv_mach_server_handle_one(unsigned int service_port,
+                              unsigned int memory_entry,
+                              uint64_t byte_count,
+                              unsigned int *inout_writer_session) {
     sv_mach_request_t request;
     memset(&request, 0, sizeof(request));
     kern_return_t kr = mach_msg(
@@ -205,13 +304,37 @@ int sv_mach_server_handle_one(unsigned int service_port, unsigned int memory_ent
     }
 
     mach_port_t reply_port = request.header.msgh_remote_port;
+    mach_port_t session = MACH_PORT_NULL;
+    if ((request.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 &&
+        request.body.msgh_descriptor_count >= 1) {
+        session = request.session.name;
+    }
     if (request.header.msgh_id != SV_MACH_GET_RING) {
+        if (session != MACH_PORT_NULL) {
+            mach_port_deallocate(mach_task_self(), session);
+        }
         sv_send_error(reply_port, request.header.msgh_bits, KERN_INVALID_ARGUMENT);
         return KERN_INVALID_ARGUMENT;
     }
     if (!sv_sender_allowed(request.trailer.msgh_audit)) {
+        if (session != MACH_PORT_NULL) {
+            mach_port_deallocate(mach_task_self(), session);
+        }
         sv_send_error(reply_port, request.header.msgh_bits, KERN_NO_ACCESS);
         return KERN_NO_ACCESS;
+    }
+    if (inout_writer_session == NULL || session == MACH_PORT_NULL) {
+        if (session != MACH_PORT_NULL) {
+            mach_port_deallocate(mach_task_self(), session);
+        }
+        sv_send_error(reply_port, request.header.msgh_bits, KERN_INVALID_ARGUMENT);
+        return KERN_INVALID_ARGUMENT;
+    }
+    int lease = sv_writer_lease_try_acquire(inout_writer_session, session);
+    if (lease != KERN_SUCCESS) {
+        mach_port_deallocate(mach_task_self(), session);
+        sv_send_error(reply_port, request.header.msgh_bits, lease);
+        return lease;
     }
 
     sv_mach_reply_t reply;
@@ -230,14 +353,28 @@ int sv_mach_server_handle_one(unsigned int service_port, unsigned int memory_ent
                     MACH_PORT_NULL, 100, MACH_PORT_NULL);
 }
 
-int sv_mach_client_map(const char *name, void **out_ptr, uint64_t *out_size, unsigned int *out_memory_entry) {
-    if (name == NULL || out_ptr == NULL || out_size == NULL || out_memory_entry == NULL) {
+int sv_mach_client_map(const char *name,
+                       void **out_ptr,
+                       uint64_t *out_size,
+                       unsigned int *out_memory_entry,
+                       unsigned int *out_session_recv) {
+    if (name == NULL || out_ptr == NULL || out_size == NULL || out_memory_entry == NULL ||
+        out_session_recv == NULL) {
         return KERN_INVALID_ARGUMENT;
     }
 
-    mach_port_t service = MACH_PORT_NULL;
-    kern_return_t kr = bootstrap_look_up(bootstrap_port, name, &service);
+    mach_port_t session_recv = MACH_PORT_NULL;
+    mach_port_t session_send = MACH_PORT_NULL;
+    kern_return_t kr = sv_session_port_pair(&session_recv, &session_send);
     if (kr != KERN_SUCCESS) {
+        return kr;
+    }
+
+    mach_port_t service = MACH_PORT_NULL;
+    kr = bootstrap_look_up(bootstrap_port, name, &service);
+    if (kr != KERN_SUCCESS) {
+        sv_session_port_destroy(session_recv);
+        mach_port_deallocate(mach_task_self(), session_send);
         return kr;
     }
 
@@ -245,21 +382,29 @@ int sv_mach_client_map(const char *name, void **out_ptr, uint64_t *out_size, uns
     kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply_port);
     if (kr != KERN_SUCCESS) {
         mach_port_deallocate(mach_task_self(), service);
+        sv_session_port_destroy(session_recv);
+        mach_port_deallocate(mach_task_self(), session_send);
         return kr;
     }
 
-    mach_msg_header_t request;
+    sv_mach_client_request_t request;
     memset(&request, 0, sizeof(request));
-    request.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
-    request.msgh_size = (mach_msg_size_t)sizeof(request);
-    request.msgh_remote_port = service;
-    request.msgh_local_port = reply_port;
-    request.msgh_id = SV_MACH_GET_RING;
-    kr = mach_msg(&request, MACH_SEND_MSG, request.msgh_size, 0, MACH_PORT_NULL,
+    request.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE) |
+                               MACH_MSGH_BITS_COMPLEX;
+    request.header.msgh_size = (mach_msg_size_t)sizeof(request);
+    request.header.msgh_remote_port = service;
+    request.header.msgh_local_port = reply_port;
+    request.header.msgh_id = SV_MACH_GET_RING;
+    request.body.msgh_descriptor_count = 1;
+    request.session.name = session_send;
+    request.session.disposition = MACH_MSG_TYPE_MOVE_SEND;
+    request.session.type = MACH_MSG_PORT_DESCRIPTOR;
+    kr = mach_msg(&request.header, MACH_SEND_MSG, request.header.msgh_size, 0, MACH_PORT_NULL,
                   MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
     if (kr != KERN_SUCCESS) {
         mach_port_destroy(mach_task_self(), reply_port);
         mach_port_deallocate(mach_task_self(), service);
+        sv_session_port_destroy(session_recv);
         return kr;
     }
 
@@ -276,9 +421,15 @@ int sv_mach_client_map(const char *name, void **out_ptr, uint64_t *out_size, uns
     mach_port_destroy(mach_task_self(), reply_port);
     mach_port_deallocate(mach_task_self(), service);
     if (kr != KERN_SUCCESS) {
+        sv_session_port_destroy(session_recv);
         return kr;
     }
     if (reply.header.msgh_id != SV_MACH_GET_RING_REPLY || (reply.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) == 0) {
+        sv_session_port_destroy(session_recv);
+        if (reply.header.msgh_id == -1) {
+            int32_t status = ((sv_mach_error_reply_t *)&reply)->status;
+            return status != 0 ? status : KERN_FAILURE;
+        }
         return KERN_FAILURE;
     }
 
@@ -292,10 +443,12 @@ int sv_mach_client_map(const char *name, void **out_ptr, uint64_t *out_size, uns
     kr = sv_memory_entry_map(entry, size, &mapped);
     if (kr != KERN_SUCCESS) {
         mach_port_deallocate(mach_task_self(), entry);
+        sv_session_port_destroy(session_recv);
         return kr;
     }
     *out_ptr = mapped;
     *out_size = size;
     *out_memory_entry = entry;
+    *out_session_recv = session_recv;
     return KERN_SUCCESS;
 }
