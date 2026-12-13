@@ -1,6 +1,5 @@
 import SwiftUI
 import Observation
-import CoreAudio
 import os.log
 
 /// Central observable application state.
@@ -87,14 +86,16 @@ final class AppModel {
     // MARK: - Input device + channel
 
     var inputDevices: [AudioInputDevice] = []
+    /// Connected explicit pick, or nil while following the system default
+    /// (including while an explicit pick is unplugged).
     var selectedInputUID: String? {
-        didSet {
-            guard oldValue != selectedInputUID else { return }
-            audioEngine.selectInputDevice(uid: selectedInputUID)
-            recallBindingForCurrentDevice()
-        }
+        get { selectedInput.explicitUID(in: inputDevices) }
+        set { select(SelectedInput(uid: newValue)) }
     }
+    private var selectedInput = SelectedInput.systemDefault
     @ObservationIgnored private var suppressBindingPersist = false
+    @ObservationIgnored private var appliedEngineUID: String?
+    @ObservationIgnored private var appliedLiveUID: String?
 
     var inputChannelMode: InputChannelMode = .channel1 {
         didSet {
@@ -147,13 +148,16 @@ final class AppModel {
     private(set) var profileManager: ProfileManager
     @ObservationIgnored private var micBindingStore: MicBindingStore?
     @ObservationIgnored private var micBindings: [String: MicBinding] = [:]
-
-    @ObservationIgnored private var deviceListListener: AudioObjectPropertyListenerBlock?
+    @ObservationIgnored private let deviceCatalog: InputDeviceCatalog
+    @ObservationIgnored private var deviceListenerTokens: [Any] = []
+    @ObservationIgnored private let bindingLogger = Logger(subsystem: "com.sonarvoice.app", category: "MicBindings")
 
     init(audioEngine: AudioEngineProtocol = SonarVoiceAudioEngine(),
          profileManager: ProfileManager? = nil,
-         micBindingStore: MicBindingStore? = nil) {
+         micBindingStore: MicBindingStore? = nil,
+         deviceCatalog: InputDeviceCatalog = .live) {
         self.audioEngine = audioEngine
+        self.deviceCatalog = deviceCatalog
         self.profileManager = profileManager ?? ProfileManager(store: try? ProfileStore())
         if UserDefaults.standard.object(forKey: Self.limiterEnabledKey) != nil {
             self.limiterEnabled = UserDefaults.standard.bool(forKey: Self.limiterEnabledKey)
@@ -223,19 +227,20 @@ final class AppModel {
             self.spectrumFeed.publish(pre: pre, post: post)
         }
         updateSpectrumEnabled()
-        refreshInputDevices()
 
-        deviceListListener = AudioDeviceUtils.addDeviceListChangeListener { [weak self] in
-            Task { @MainActor in
-                self?.refreshInputDevices()
-                self?.recallBindingForCurrentDevice()
-            }
-        }
+        deviceListenerTokens = [
+            deviceCatalog.observeDeviceList { [weak self] in
+                MainActor.assumeIsolated { self?.applyCapturedDevice() }
+            },
+            deviceCatalog.observeDefaultInput { [weak self] in
+                MainActor.assumeIsolated { self?.applyCapturedDevice() }
+            },
+        ]
 
         if let active = self.profileManager.activeProfile {
             loadProfile(active, bindToMic: false)
         }
-        recallBindingForCurrentDevice()
+        applyCapturedDevice()
 
         if let importIndex = CommandLine.arguments.firstIndex(of: "--import-profile"),
            CommandLine.arguments.indices.contains(importIndex + 1) {
@@ -255,20 +260,32 @@ final class AppModel {
 
     // MARK: - Mic bindings
 
-    /// Effective UID used as the binding key (explicit selection, else default).
+    /// UID of the device being captured. Bindings load and save under this key.
     var currentInputUID: String? {
-        if let selectedInputUID, !AudioDeviceUtils.isVirtualMicUID(selectedInputUID) {
-            return selectedInputUID
-        }
-        let defaultUID = inputDevices.first(where: { $0.id == AudioDeviceUtils.defaultInputDeviceID() })?.uid
-        return AudioDeviceUtils.preferredPhysicalInput(
-            devices: inputDevices,
-            systemDefaultUID: defaultUID)?.uid
+        selectedInput.liveUID(devices: inputDevices, defaultUID: deviceCatalog.defaultUID())
     }
 
-    func recallBindingForCurrentDevice() {
-        guard !manualProfileOverride, let uid = currentInputUID,
-              let binding = micBindings[uid] else { return }
+    private func select(_ next: SelectedInput) {
+        guard next != selectedInput else { return }
+        selectedInput = next
+        applyCapturedDevice()
+    }
+
+    private func applyCapturedDevice() {
+        refreshInputDevices()
+        let engineUID = selectedInput.explicitUID(in: inputDevices)
+        let liveUID = selectedInput.liveUID(devices: inputDevices, defaultUID: deviceCatalog.defaultUID())
+        if engineUID != appliedEngineUID {
+            appliedEngineUID = engineUID
+            audioEngine.selectInputDevice(uid: engineUID)
+        }
+        guard liveUID != appliedLiveUID else { return }
+        appliedLiveUID = liveUID
+        recallBinding(for: liveUID)
+    }
+
+    private func recallBinding(for uid: String?) {
+        guard !manualProfileOverride, let uid, let binding = micBindings[uid] else { return }
         suppressBindingPersist = true
         inputChannelMode = binding.channelMode
         suppressBindingPersist = false
@@ -287,7 +304,17 @@ final class AppModel {
             deviceUID: uid,
             profileID: currentProfile.id,
             channelMode: inputChannelMode)
-        try? micBindingStore?.save(micBindings)
+        guard let micBindingStore else {
+            micBindingSaveError = "Mic binding storage is unavailable — changes will not persist."
+            return
+        }
+        do {
+            try micBindingStore.save(micBindings)
+            micBindingSaveError = nil
+        } catch {
+            micBindingSaveError = "Couldn’t save the mic binding: \(error.localizedDescription)"
+            bindingLogger.error("Failed to save mic binding: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     func bindCurrentProfileToMic() {
@@ -376,6 +403,12 @@ final class AppModel {
 
     func clearProfileSaveError() {
         profileManager.clearSaveError()
+    }
+
+    private(set) var micBindingSaveError: String?
+
+    func clearMicBindingSaveError() {
+        micBindingSaveError = nil
     }
 
     func startEngine() {
@@ -538,7 +571,7 @@ final class AppModel {
     }
 
     func refreshInputDevices() {
-        let devices = AudioDeviceUtils.allInputDevices()
+        let devices = deviceCatalog.devices()
         if inputDevices != devices {
             inputDevices = devices
         }
@@ -597,4 +630,56 @@ final class AppModel {
             aProfileID = currentProfile.id
         }
     }
+}
+
+/// User's input pick. Resolves to the device being captured; an unplugged
+/// explicit UID is skipped for capture and saves, and kept so a replug recaptures it.
+enum SelectedInput: Equatable {
+    case systemDefault
+    case device(String)
+
+    init(uid: String?) {
+        if let uid {
+            self = .device(uid)
+        } else {
+            self = .systemDefault
+        }
+    }
+
+    func explicitUID(in devices: [AudioInputDevice]) -> String? {
+        guard case .device(let uid) = self,
+              !AudioDeviceUtils.isVirtualMicUID(uid),
+              devices.contains(where: { $0.uid == uid }) else {
+            return nil
+        }
+        return uid
+    }
+
+    func liveUID(devices: [AudioInputDevice], defaultUID: String?) -> String? {
+        if let uid = explicitUID(in: devices) { return uid }
+        return AudioDeviceUtils.preferredPhysicalInput(
+            devices: devices,
+            systemDefaultUID: defaultUID)?.uid
+    }
+}
+
+struct InputDeviceCatalog {
+    var devices: () -> [AudioInputDevice]
+    var defaultUID: () -> String?
+    var observeDeviceList: (@escaping () -> Void) -> Any
+    var observeDefaultInput: (@escaping () -> Void) -> Any
+
+    static let live = InputDeviceCatalog(
+        devices: { AudioDeviceUtils.allInputDevices() },
+        defaultUID: {
+            guard let id = AudioDeviceUtils.defaultInputDeviceID() else { return nil }
+            return AudioDeviceUtils.deviceUID(id)
+        },
+        observeDeviceList: { handler in
+            AudioDeviceUtils.addDeviceListChangeListener(handler)
+        },
+        observeDefaultInput: { handler in
+            AudioDeviceUtils.addDefaultInputChangeListener(handler)
+        }
+    )
 }

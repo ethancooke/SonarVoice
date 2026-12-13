@@ -108,11 +108,26 @@ public enum AudioDeviceUtils {
     @discardableResult
     public static func addDeviceListChangeListener(queue: DispatchQueue = .main,
                                                    _ handler: @escaping () -> Void) -> AudioObjectPropertyListenerBlock {
-        var addr = address(kAudioHardwarePropertyDevices)
+        addSystemListener(kAudioHardwarePropertyDevices, queue: queue, handler, failure: "device-list")
+    }
+
+    /// Invokes `handler` (on `queue`, default main) when the system default input
+    /// changes. Retain the returned block to keep the listener alive.
+    @discardableResult
+    public static func addDefaultInputChangeListener(queue: DispatchQueue = .main,
+                                                     _ handler: @escaping () -> Void) -> AudioObjectPropertyListenerBlock {
+        addSystemListener(kAudioHardwarePropertyDefaultInputDevice, queue: queue, handler, failure: "default-input")
+    }
+
+    private static func addSystemListener(_ selector: AudioObjectPropertySelector,
+                                          queue: DispatchQueue,
+                                          _ handler: @escaping () -> Void,
+                                          failure: String) -> AudioObjectPropertyListenerBlock {
+        var addr = address(selector)
         let block: AudioObjectPropertyListenerBlock = { _, _ in handler() }
         let status = AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, queue, block)
         if status != noErr {
-            logger.error("Failed to observe device-list changes (OSStatus: \(status))")
+            logger.error("Failed to observe \(failure, privacy: .public) changes (OSStatus: \(status))")
         }
         return block
     }
