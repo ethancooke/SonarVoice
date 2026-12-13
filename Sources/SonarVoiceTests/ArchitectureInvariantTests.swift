@@ -330,7 +330,8 @@ final class ArchitectureInvariantTests: XCTestCase {
             XCTAssertFalse(writeBody.contains(token), "writeMono must not reference '\(token)'")
         }
         XCTAssertTrue(source.contains("try SharedMemoryVirtualMicSink()"))
-        XCTAssertTrue(source.contains("MachRingClientError.writerBusy"))
+        XCTAssertTrue(source.contains("as? MachRingClientError"))
+        XCTAssertTrue(source.contains("case .writerBusy:"))
     }
 
     func testCaptureRateIsConstrainedToVirtualMicRates() throws {
