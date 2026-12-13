@@ -1,0 +1,106 @@
+name: Driver
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Driver/**"
+      - "Shared/**"
+      - "Scripts/**"
+      - ".github/workflows/driver.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "Driver/**"
+      - "Shared/**"
+      - "Scripts/**"
+      - ".github/workflows/driver.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  shared-tests:
+    name: Shared ring tests (swift test)
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+          swift --version
+          uname -m
+
+      - name: swift test --package-path Shared
+        run: swift test --package-path Shared
+
+  driver-bundle:
+    name: Build SonarVoice.driver (arm64, macOS 14.2)
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Driver Xcode project
+        run: xcodegen generate --spec Driver/project.yml
+
+      - name: Build driver (Debug, unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project Driver/SonarVoiceDriver.xcodeproj \
+                     -scheme SonarVoiceDriver \
+                     -configuration Debug \
+                     -destination 'platform=macOS,arch=arm64' \
+                     -derivedDataPath Driver/DerivedData \
+                     CODE_SIGNING_ALLOWED=NO \
+                     build
+
+      - name: Verify arm64-only bundle and macOS 14.2 minos
+        run: |
+          set -euo pipefail
+          BIN=$(find Driver/DerivedData -path '*/SonarVoice.driver/Contents/MacOS/SonarVoice' | head -1)
+          if [[ -z "${BIN}" ]]; then
+            echo "SonarVoice.driver executable not found"
+            find Driver/DerivedData -name 'SonarVoice*' | head -50
+            exit 1
+          fi
+          echo "Binary: ${BIN}"
+          file "${BIN}"
+          lipo -info "${BIN}" || true
+          file "${BIN}" | grep -q 'arm64' || { echo "Binary is not arm64"; exit 1; }
+          if file "${BIN}" | grep -q 'x86_64'; then
+            echo "Binary contains x86_64 slice"
+            exit 1
+          fi
+          otool -l "${BIN}" | grep -A4 LC_BUILD_VERSION || true
+          otool -l "${BIN}" | grep -A3 LC_BUILD_VERSION | grep -q 'minos 14.2' || {
+            echo "Expected minos 14.2 in LC_BUILD_VERSION"
+            otool -l "${BIN}" | grep -A4 LC_BUILD_VERSION
+            exit 1
+          }
+          WRAPPER=$(dirname "$(dirname "$(dirname "${BIN}")")")
+          echo "Wrapper: ${WRAPPER}"
+          PLIST="${WRAPPER}/Contents/Info.plist"
+          test -f "${PLIST}"
+          echo "---- Info.plist ----"
+          plutil -p "${PLIST}"
+          EXEC=$(plutil -extract CFBundleExecutable raw "${PLIST}")
+          [[ "${EXEC}" == "SonarVoice" ]]
+          plutil -extract CFPlugInFactories xml1 -o - "${PLIST}" | grep -q SonarVoiceDriverCreate
+          plutil -extract CFPlugInTypes xml1 -o - "${PLIST}" | grep -q 443ABAB8-E7B3-491A-B985-BEB9187030DB
+          plutil -extract AudioServerPlugIn_MachServices xml1 -o - "${PLIST}" | grep -q com.sonarvoice.VirtualMic.ipc

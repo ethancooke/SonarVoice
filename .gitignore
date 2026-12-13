@@ -143,3 +143,11 @@ temp/
 *.provisionprofile
 .env
 .env.*
+
+# Shared / driver local build products
+Shared/.build/
+Shared/.swiftpm/
+Driver/DerivedData/
+Driver/build/
+Driver/SonarVoiceDriver.xcodeproj/
+*.pkg
