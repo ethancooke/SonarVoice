@@ -115,6 +115,8 @@ final class AppModelABTests: XCTestCase {
 private final class MockAudioEngine: AudioEngineProtocol {
     var state: AudioEngineState = .idle
     var onStateChange: ((AudioEngineState) -> Void)?
+    var virtualMicStatus: VirtualMicSinkStatus = .idle
+    var onVirtualMicStatusChange: ((VirtualMicSinkStatus) -> Void)?
     var onSpectrum: (([Float], [Float]) -> Void)?
     private(set) var loadedProfile: EQProfile?
     func setSpectrumEnabled(_ enabled: Bool) {}

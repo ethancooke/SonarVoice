@@ -1,0 +1,92 @@
+import Atomics
+import Foundation
+import SonarVoiceShared
+import os.log
+
+/// Atomic holder captured by the IO block. The control queue publishes a sink
+/// pointer; the realtime thread only loads it and calls `write`.
+///
+/// `publish(nil)` must run only after the IOProc has been destroyed (or before
+/// it exists). Publishing a new sink into a nil slot while IO is running is
+/// safe: the IO thread either skips the buffer or sees a fully initialized writer.
+final class VirtualMicSinkSlot: SonarVoice.VirtualMicSink {
+    private let bits = ManagedAtomic<UInt>(0)
+    /// Keeps the published object alive. Touched only on the control queue.
+    private var live: SharedMemoryVirtualMicSink?
+
+    func publish(_ sink: SharedMemoryVirtualMicSink?) {
+        live = sink
+        if let sink {
+            let ptr = Unmanaged.passUnretained(sink).toOpaque()
+            bits.store(UInt(bitPattern: Int(bitPattern: ptr)), ordering: .releasing)
+        } else {
+            bits.store(0, ordering: .releasing)
+        }
+    }
+
+    /// Realtime-safe: atomic load, then a method call on a live object.
+    func writeMono(frames: UnsafePointer<Float32>, count: Int, sampleRate: Double) {
+        let loaded = bits.load(ordering: .acquiring)
+        guard loaded != 0, let ptr = UnsafeRawPointer(bitPattern: loaded) else { return }
+        let sink = Unmanaged<SharedMemoryVirtualMicSink>.fromOpaque(ptr).takeUnretainedValue()
+        sink.write(monoFrames: frames, frameCount: count, sampleRate: sampleRate)
+    }
+}
+
+/// Non-RT create / retry helper. `connect()` may throw internally; failures are
+/// turned into `VirtualMicSinkStatus` so the engine can keep capturing.
+final class VirtualMicSinkConnector {
+    let slot = VirtualMicSinkSlot()
+    private let makeSink: () throws -> SharedMemoryVirtualMicSink
+    private let logger = Logger(subsystem: "com.sonarvoice.audio", category: "VirtualMic")
+
+    private(set) var status: VirtualMicSinkStatus = .idle {
+        didSet {
+            guard status != oldValue else { return }
+            onStatusChange?(status)
+        }
+    }
+    var onStatusChange: ((VirtualMicSinkStatus) -> Void)?
+
+    static func defaultFactory() throws -> SharedMemoryVirtualMicSink {
+        try SharedMemoryVirtualMicSink()
+    }
+
+    init(makeSink: @escaping () throws -> SharedMemoryVirtualMicSink = defaultFactory) {
+        self.makeSink = makeSink
+    }
+
+    /// Control queue only. Mapping / Mach lookup happens here, never in the IO block.
+    func connect() {
+        if status.isConnected { return }
+        do {
+            let sink = try makeSink()
+            slot.publish(sink)
+            status = .connected
+            logger.info("Virtual mic writer connected")
+        } catch {
+            status = Self.status(for: error)
+            logger.error("Virtual mic writer unavailable: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Control queue only, and only after the IOProc is gone.
+    func disconnect() {
+        slot.publish(nil)
+        status = .idle
+    }
+
+    private static func status(for error: Error) -> VirtualMicSinkStatus {
+        if let mach = error as? MachRingClientError {
+            switch mach {
+            case .writerBusy:
+                return .writerBusy
+            case .lookupOrMapFailed:
+                return .unavailable("SonarVoice Mic driver is not loaded")
+            case .headerInvalid:
+                return .unavailable("SonarVoice Mic ring header is invalid")
+            }
+        }
+        return .unavailable(error.localizedDescription)
+    }
+}

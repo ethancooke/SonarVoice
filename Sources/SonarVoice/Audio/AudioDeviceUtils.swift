@@ -16,9 +16,28 @@ public enum AudioDeviceUtils {
 
     private static let logger = Logger(subsystem: "com.sonarvoice.audio", category: "DeviceManagement")
 
-    /// Name of the HAL virtual mic (driver agent). Excluded from the picker so
-    /// we never capture our own processed output.
+    /// Name of the HAL virtual mic (driver agent).
     public static let virtualMicName = "SonarVoice Mic"
+    /// HAL device UID of the virtual mic. Excluded from the picker and from
+    /// default-device auto-selection so we never capture our own processed output.
+    public static let virtualMicUID = "com.sonarvoice.VirtualMic"
+
+    public static func isVirtualMicUID(_ uid: String) -> Bool {
+        uid == virtualMicUID
+    }
+
+    /// Prefers `systemDefaultUID` when it is a physical device in `devices`;
+    /// otherwise the first physical device. Virtual-mic UIDs are never returned.
+    public static func preferredPhysicalInput(
+        devices: [AudioInputDevice],
+        systemDefaultUID: String?
+    ) -> AudioInputDevice? {
+        if let uid = systemDefaultUID, !isVirtualMicUID(uid),
+           let match = devices.first(where: { $0.uid == uid }) {
+            return match
+        }
+        return devices.first { !isVirtualMicUID($0.uid) }
+    }
 
     static func address(_ selector: AudioObjectPropertySelector,
                         scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
@@ -34,7 +53,11 @@ public enum AudioDeviceUtils {
         let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &deviceID)
         guard status == noErr, deviceID != kAudioObjectUnknown else {
             logger.error("Failed to get default input device (OSStatus: \(status))")
-            return nil
+            return allInputDevices().first?.id
+        }
+        if let uid = deviceUID(deviceID), isVirtualMicUID(uid) {
+            logger.warning("System default input is SonarVoice Mic; using another physical input")
+            return allInputDevices().first?.id
         }
         return deviceID
     }
@@ -56,7 +79,7 @@ public enum AudioDeviceUtils {
             guard channels > 0,
                   let uid = deviceUID(id),
                   let name = deviceName(id),
-                  name != virtualMicName else { return nil }
+                  !isVirtualMicUID(uid) else { return nil }
             return AudioInputDevice(id: id, uid: uid, name: name, inputChannelCount: channels)
         }
     }

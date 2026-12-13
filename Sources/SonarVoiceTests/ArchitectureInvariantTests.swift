@@ -283,6 +283,65 @@ final class ArchitectureInvariantTests: XCTestCase {
         XCTAssertTrue(source.contains("NullVirtualMicSink"))
     }
 
+    func testVirtualMicExcludedByUIDNotOnlyName() throws {
+        let utils = stripComments(from: try readRepoFile("Sources/SonarVoice/Audio/AudioDeviceUtils.swift"))
+        XCTAssertTrue(utils.contains("virtualMicUID = \"com.sonarvoice.VirtualMic\""))
+        XCTAssertTrue(utils.contains("isVirtualMicUID"))
+        XCTAssertTrue(utils.contains("preferredPhysicalInput"))
+        XCTAssertTrue(utils.contains("!isVirtualMicUID(uid)"))
+        let engine = stripComments(from: try readRepoFile("Sources/SonarVoice/Audio/AudioEngine.swift"))
+        XCTAssertTrue(engine.contains("isVirtualMicUID"))
+        let shared = try readRepoFile("Shared/Sources/SonarVoiceShared/VirtualMicSink.swift")
+        XCTAssertTrue(shared.contains("public static let deviceUID = \"com.sonarvoice.VirtualMic\""))
+    }
+
+    func testIOBlockDoesNotConstructSharedMemorySink() throws {
+        let source = stripComments(from: try readRepoFile("Sources/SonarVoice/Audio/AudioEngine.swift"))
+        guard let startRange = source.range(of: "private static func makeIOBlock("),
+              let endRange = source.range(of: "private static func publishOutputPeak(", range: startRange.upperBound..<source.endIndex) else {
+            XCTFail("AudioEngine.swift must define makeIOBlock.")
+            return
+        }
+        let renderBlockBody = String(source[startRange.lowerBound..<endRange.lowerBound])
+        XCTAssertFalse(renderBlockBody.contains("SharedMemoryVirtualMicSink"))
+        XCTAssertFalse(renderBlockBody.contains("MachRingClient"))
+        XCTAssertFalse(renderBlockBody.contains("try "))
+        XCTAssertTrue(renderBlockBody.contains("writeMono"))
+        XCTAssertTrue(source.contains("connectVirtualMicOnQueue"))
+        XCTAssertTrue(source.contains("VirtualMicSinkConnector"))
+        XCTAssertTrue(source.contains("scheduleSinkReconnect"))
+        XCTAssertTrue(source.contains("controlQueue.asyncAfter"))
+    }
+
+    func testVirtualMicSlotWritePathStaysLockFree() throws {
+        let source = stripComments(from: try readRepoFile("Sources/SonarVoice/Audio/VirtualMicSinkConnector.swift"))
+        guard let startRange = source.range(of: "func writeMono(frames:"),
+              let endRange = source.range(of: "final class VirtualMicSinkConnector", range: startRange.upperBound..<source.endIndex) else {
+            XCTFail("VirtualMicSinkSlot.writeMono must exist in VirtualMicSinkConnector.swift")
+            return
+        }
+        let writeBody = String(source[startRange.lowerBound..<endRange.lowerBound])
+        let forbidden = [
+            "NSLock", "OSAllocatedUnfairLock", "os_unfair_lock", "pthread_mutex",
+            "DispatchQueue", "DispatchSemaphore", "Task {", "Logger(", "logger.",
+            "SharedMemoryVirtualMicSink()", "MachRingClient.connect",
+        ]
+        for token in forbidden {
+            XCTAssertFalse(writeBody.contains(token), "writeMono must not reference '\(token)'")
+        }
+        XCTAssertTrue(source.contains("try SharedMemoryVirtualMicSink()"))
+        XCTAssertTrue(source.contains("MachRingClientError.writerBusy"))
+    }
+
+    func testAppDependsOnSharedPackage() throws {
+        let projectYML = try readRepoFile("project.yml")
+        XCTAssertTrue(projectYML.contains("SonarVoiceShared"))
+        XCTAssertTrue(projectYML.contains("path: Shared") || projectYML.contains("path: ./Shared"))
+        let pbxproj = try readRepoFile("SonarVoice.xcodeproj/project.pbxproj")
+        XCTAssertTrue(pbxproj.contains("SonarVoiceShared"))
+        XCTAssertTrue(pbxproj.contains("XCLocalSwiftPackageReference") || pbxproj.contains("relativePath = Shared"))
+    }
+
     func testGraphEditorInteractiveModifiersPrecedePosition() throws {
         let code = stripComments(from: try readRepoFile("Sources/SonarVoice/UI/FrequencyResponseEditor.swift"))
         XCTAssertTrue(code.contains("coordinateSpace(.named("))

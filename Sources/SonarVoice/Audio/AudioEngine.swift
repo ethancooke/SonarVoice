@@ -13,7 +13,7 @@ import os.log
 /// Capture is **input to input**: we never install a process tap, never mute
 /// system output, and never write to an output device. The selected physical
 /// microphone is captured on the input scope; processed mono frames are handed
-/// to a `VirtualMicSink` (no-op until the HAL virtual-mic driver is wired).
+/// to a `VirtualMicSink` (shared-memory ring when the HAL driver is loaded).
 ///
 /// Threading model:
 /// - All engine control (start/stop/reconfigure, Core Audio object lifecycle)
@@ -38,6 +38,8 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
         }
     }
     var onStateChange: ((AudioEngineState) -> Void)?
+    var virtualMicStatus: VirtualMicSinkStatus { virtualMic.status }
+    var onVirtualMicStatusChange: ((VirtualMicSinkStatus) -> Void)?
 
     // MARK: - Core Audio objects (touched only on controlQueue)
 
@@ -49,7 +51,9 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     /// this is still true after Stop has run.
     private var wantsRunning = false
 
-    private let virtualMicSink: VirtualMicSink
+    private let virtualMic: VirtualMicSinkConnector
+    private let sinkReconnectGeneration = ManagedAtomic<UInt64>(0)
+    private static let sinkReconnectDelay: TimeInterval = 2
 
     // MARK: - Start watchdog
 
@@ -150,8 +154,12 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     private static let gainRangeDB = -24.0...24.0
     private static let gainSmoothingSeconds = 0.015
 
-    init(virtualMicSink: VirtualMicSink = NullVirtualMicSink()) {
-        self.virtualMicSink = virtualMicSink
+    init() {
+        let connector = VirtualMicSinkConnector()
+        self.virtualMic = connector
+        connector.onStatusChange = { [weak self] status in
+            self?.onVirtualMicStatusChange?(status)
+        }
         logger.info("SonarVoiceAudioEngine initialized (macOS 14.2+ / Apple Silicon, mic path)")
     }
 
@@ -270,7 +278,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
                         eq: eq,
                         limiter: limiter,
                         analyzer: analyzer,
-                        sink: virtualMicSink)),
+                        sink: virtualMic.slot)),
                 "AudioDeviceCreateIOProcIDWithBlock")
             guard let procID = newProcID else {
                 throw AudioEngineError.coreAudio("AudioDeviceCreateIOProcIDWithBlock", -1)
@@ -278,6 +286,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
             ioProcID = procID
             AudioDeviceUtils.restrictIOProcToInputStreams(deviceID: inputID, procID: procID)
             eq.setIOConsumerActive(true)
+            connectVirtualMicOnQueue()
             try check(AudioDeviceStart(inputID, procID), "AudioDeviceStart")
 
             currentInputDeviceID = inputID
@@ -329,6 +338,8 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
         eq.setIOConsumerActive(false)
         ioProcID = nil
         currentInputDeviceID = kAudioObjectUnknown
+        cancelSinkReconnect()
+        virtualMic.disconnect()
         analyzer.stop()
         renderContext.fadeOut.store(false, ordering: .relaxed)
         renderContext.inputPeakBits.store(Float(0).bitPattern, ordering: .relaxed)
@@ -572,7 +583,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     // MARK: - Helpers (controlQueue)
 
     private func resolveInputDevice() throws -> AudioDeviceID {
-        if let uid = selectedInputUID {
+        if let uid = selectedInputUID, !AudioDeviceUtils.isVirtualMicUID(uid) {
             if let id = AudioDeviceUtils.deviceID(forUID: uid) {
                 return id
             }
@@ -582,6 +593,32 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
             throw AudioEngineError.noInputDevice
         }
         return defaultID
+    }
+
+    // MARK: - Virtual mic writer (controlQueue)
+
+    private func connectVirtualMicOnQueue() {
+        virtualMic.connect()
+        if !virtualMic.status.isConnected {
+            scheduleSinkReconnect()
+        }
+    }
+
+    private func scheduleSinkReconnect() {
+        let generation = sinkReconnectGeneration.wrappingIncrementThenLoad(ordering: .relaxed)
+        controlQueue.asyncAfter(deadline: .now() + Self.sinkReconnectDelay) { [weak self] in
+            guard let self else { return }
+            guard self.wantsRunning else { return }
+            guard self.sinkReconnectGeneration.load(ordering: .relaxed) == generation else { return }
+            self.virtualMic.connect()
+            if !self.virtualMic.status.isConnected {
+                self.scheduleSinkReconnect()
+            }
+        }
+    }
+
+    private func cancelSinkReconnect() {
+        sinkReconnectGeneration.wrappingIncrement(ordering: .relaxed)
     }
 
     private func setBufferFrameSize(_ frames: UInt32, on deviceID: AudioObjectID) {

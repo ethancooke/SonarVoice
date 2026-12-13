@@ -29,7 +29,7 @@ The DSP, realtime engine, profile library, and frequency-response editor are ada
 
 ## Status
 
-The HAL virtual-mic driver (`Driver/`) and shared-memory ring (`Shared/`) are built in a parallel track. Until they land, processed audio is written to a no-op `VirtualMicSink`. The app still captures, EQs, meters, and stores profiles.
+Processed audio is written to **SonarVoice Mic** through the shared-memory ring when the HAL driver is loaded. If the driver is missing or another client holds the writer lease, EQ keeps running and the app retries the connection. The virtual device is excluded from the physical-input picker.
 
 ## Permission
 

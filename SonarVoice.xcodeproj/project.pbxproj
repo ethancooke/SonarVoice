@@ -39,6 +39,11 @@
 		836CAE8178946E8DD0AC9AC9 /* InputSignalMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCD0A5EB3C8549DDF75CFE46 /* InputSignalMonitor.swift */; };
 		A0BBB061A75F73AA55353F64 /* ArchitectureInvariantTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6A4A7DEB580067B3A16026C /* ArchitectureInvariantTests.swift */; };
 		A2E632393FFF24292D159231 /* Atomics in Frameworks */ = {isa = PBXBuildFile; productRef = ABC755F571079F1637B8CFDA /* Atomics */; };
+		A11C00000000000000000022 /* SonarVoiceShared in Frameworks */ = {isa = PBXBuildFile; productRef = A11C00000000000000000021 /* SonarVoiceShared */; };
+		A11C00000000000000000024 /* SonarVoiceShared in Frameworks */ = {isa = PBXBuildFile; productRef = A11C00000000000000000023 /* SonarVoiceShared */; };
+		A11C00000000000000000011 /* VirtualMicSinkConnector.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11C00000000000000000010 /* VirtualMicSinkConnector.swift */; };
+		A11C00000000000000000013 /* VirtualMicSinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11C00000000000000000012 /* VirtualMicSinkTests.swift */; };
+		A11C00000000000000000015 /* AudioDeviceUtilsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11C00000000000000000014 /* AudioDeviceUtilsTests.swift */; };
 		A5BFD00CDF3AB3DA0EEA1FA2 /* RealtimeParametricEQ.swift in Sources */ = {isa = PBXBuildFile; fileRef = 456E5263CDB3F894E35017DF /* RealtimeParametricEQ.swift */; };
 		A710B075274D8221DFB9C763 /* DSPTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6387B054AE633CFEAECA2128 /* DSPTests.swift */; };
 		AA68CE110F00675C49392FDD /* FrequencyResponseEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80DB05206431EB8490B85801 /* FrequencyResponseEditor.swift */; };
@@ -127,6 +132,9 @@
 		A10000000000000000000004 /* MicBindingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicBindingStore.swift; sourceTree = "<group>"; };
 		A10000000000000000000005 /* LadderMeter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LadderMeter.swift; sourceTree = "<group>"; };
 		A10000000000000000000006 /* MicPathDSPTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicPathDSPTests.swift; sourceTree = "<group>"; };
+		A11C00000000000000000010 /* VirtualMicSinkConnector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VirtualMicSinkConnector.swift; sourceTree = "<group>"; };
+		A11C00000000000000000012 /* VirtualMicSinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VirtualMicSinkTests.swift; sourceTree = "<group>"; };
+		A11C00000000000000000014 /* AudioDeviceUtilsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioDeviceUtilsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -135,6 +143,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				A2E632393FFF24292D159231 /* Atomics in Frameworks */,
+				A11C00000000000000000022 /* SonarVoiceShared in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A11C00000000000000000025 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A11C00000000000000000024 /* SonarVoiceShared in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -228,6 +245,7 @@
 			children = (
 				5DB8D081F359BAFB24CA6A02 /* AppModelABTests.swift */,
 				A6A4A7DEB580067B3A16026C /* ArchitectureInvariantTests.swift */,
+				A11C00000000000000000014 /* AudioDeviceUtilsTests.swift */,
 				8A6522B39A34C4681AE84632 /* BiquadCoefficientsTests.swift */,
 				6387B054AE633CFEAECA2128 /* DSPTests.swift */,
 				6FC8C17EFA098F61680B6AF5 /* EQResponseCurveTests.swift */,
@@ -239,6 +257,7 @@
 				49D51B2CCA205E107E996D20 /* ProfileStoreTests.swift */,
 				95AE30DD128476018F5B8CED /* RealtimeParametricEQTests.swift */,
 				DBAE9C3D9EC16D38EEDB2F89 /* SpectrumTests.swift */,
+				A11C00000000000000000012 /* VirtualMicSinkTests.swift */,
 			);
 			path = SonarVoiceTests;
 			sourceTree = "<group>";
@@ -286,6 +305,7 @@
 				18E3D5436A0A3FA2C126268F /* AudioEngineProtocol.swift */,
 				69EFFCFD37F93153BAA6C7F8 /* SpectrumAnalyzer.swift */,
 				A10000000000000000000001 /* VirtualMicSink.swift */,
+				A11C00000000000000000010 /* VirtualMicSinkConnector.swift */,
 			);
 			path = Audio;
 			sourceTree = "<group>";
@@ -314,6 +334,7 @@
 			buildConfigurationList = 62D188F9430C3FB478A6D9A5 /* Build configuration list for PBXNativeTarget "SonarVoiceTests" */;
 			buildPhases = (
 				CA3264B6E6ED8A3F11300F34 /* Sources */,
+				A11C00000000000000000025 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -322,6 +343,7 @@
 			);
 			name = SonarVoiceTests;
 			packageProductDependencies = (
+				A11C00000000000000000023 /* SonarVoiceShared */,
 			);
 			productName = SonarVoiceTests;
 			productReference = DC3C4953AE7ED21D5CF42587 /* SonarVoiceTests.xctest */;
@@ -343,6 +365,7 @@
 			name = SonarVoice;
 			packageProductDependencies = (
 				ABC755F571079F1637B8CFDA /* Atomics */,
+				A11C00000000000000000021 /* SonarVoiceShared */,
 			);
 			productName = SonarVoice;
 			productReference = 06F086ECF969C4D896823E90 /* SonarVoice.app */;
@@ -373,6 +396,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				CA7AEF6A27819C4DB8975050 /* XCRemoteSwiftPackageReference "swift-atomics" */,
+				A11C00000000000000000020 /* XCLocalSwiftPackageReference "Shared" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 721C2D7D165C8711166C59A6 /* Products */;
@@ -455,6 +479,7 @@
 				F64C79FF15C5766BD21A009D /* SonarVoiceApp.swift in Sources */,
 				56D9E34C510F936DB35D5F89 /* SpectrumAnalyzer.swift in Sources */,
 				B10000000000000000000001 /* VirtualMicSink.swift in Sources */,
+				A11C00000000000000000011 /* VirtualMicSinkConnector.swift in Sources */,
 				7C5F870E46187BCE3DB74D4E /* SpectrumFeed.swift in Sources */,
 				AD66B15122B18DA5FC8D1FC9 /* SpectrumProcessor.swift in Sources */,
 				4870BA5F135F68B61E24EDB2 /* SpectrumView.swift in Sources */,
@@ -469,6 +494,7 @@
 			files = (
 				14F738F5D84AC95D58AA6719 /* AppModelABTests.swift in Sources */,
 				A0BBB061A75F73AA55353F64 /* ArchitectureInvariantTests.swift in Sources */,
+				A11C00000000000000000015 /* AudioDeviceUtilsTests.swift in Sources */,
 				602B6D8CFD5FC44D88FB31E5 /* BiquadCoefficientsTests.swift in Sources */,
 				A710B075274D8221DFB9C763 /* DSPTests.swift in Sources */,
 				DD051DE86C67560999445641 /* EQResponseCurveTests.swift in Sources */,
@@ -480,6 +506,7 @@
 				CCB94F99159B6FC388EBEF1F /* ProfileStoreTests.swift in Sources */,
 				20871B31F7F27F19254070AB /* RealtimeParametricEQTests.swift in Sources */,
 				1B62CE36C6F414FB2B0F7F7A /* SpectrumTests.swift in Sources */,
+				A11C00000000000000000013 /* VirtualMicSinkTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -726,6 +753,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		A11C00000000000000000020 /* XCLocalSwiftPackageReference "Shared" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Shared;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		CA7AEF6A27819C4DB8975050 /* XCRemoteSwiftPackageReference "swift-atomics" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -742,6 +776,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = CA7AEF6A27819C4DB8975050 /* XCRemoteSwiftPackageReference "swift-atomics" */;
 			productName = Atomics;
+		};
+		A11C00000000000000000021 /* SonarVoiceShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A11C00000000000000000020 /* XCLocalSwiftPackageReference "Shared" */;
+			productName = SonarVoiceShared;
+		};
+		A11C00000000000000000023 /* SonarVoiceShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A11C00000000000000000020 /* XCLocalSwiftPackageReference "Shared" */;
+			productName = SonarVoiceShared;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
