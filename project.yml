@@ -95,14 +95,20 @@ targets:
     platform: macOS
     sources:
       - path: Sources/SonarVoiceTests
+    # Hosted by the app. SonarVoiceShared is static and linked only into
+    # SonarVoice; linking it here too duplicates the library in one process
+    # and Xcode rejects the build. Symbols resolve through TEST_HOST.
     dependencies:
       - target: SonarVoice
-      - package: SonarVoiceShared
-        product: SonarVoiceShared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sonarvoice.SonarVoiceTests
         GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SonarVoice.app/Contents/MacOS/SonarVoice"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        SWIFT_INCLUDE_PATHS:
+          - "$(inherited)"
+          - "$(BUILT_PRODUCTS_DIR)"
 
 schemes:
   SonarVoice:

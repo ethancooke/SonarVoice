@@ -352,6 +352,22 @@ final class ArchitectureInvariantTests: XCTestCase {
         XCTAssertTrue(projectYML.contains("path: Shared") || projectYML.contains("path: ./Shared"))
         let pbxproj = try readRepoFile("SonarVoice.xcodeproj/project.pbxproj")
         XCTAssertTrue(pbxproj.contains("SonarVoiceShared"))
+        XCTAssertEqual(pbxproj.components(separatedBy: "productName = SonarVoiceShared;").count - 1, 1)
+        XCTAssertTrue(pbxproj.contains("TEST_HOST"))
+        XCTAssertTrue(pbxproj.contains("BUNDLE_LOADER"))
+        guard let testsRange = projectYML.range(of: "\n  SonarVoiceTests:") else {
+            return XCTFail("project.yml is missing SonarVoiceTests")
+        }
+        let appSection = String(projectYML[..<testsRange.lowerBound])
+        let testSection = String(projectYML[testsRange.lowerBound...])
+        XCTAssertTrue(appSection.contains("package: SonarVoiceShared"))
+        XCTAssertTrue(appSection.contains("product: SonarVoiceShared"))
+        XCTAssertFalse(testSection.contains("package:"))
+        XCTAssertTrue(testSection.contains("TEST_HOST:"))
+        XCTAssertTrue(testSection.contains("BUNDLE_LOADER:"))
+        let connector = try readRepoFile("Sources/SonarVoice/Audio/VirtualMicSinkConnector.swift")
+        XCTAssertTrue(connector.contains("SharedMemoryMap(name:"))
+        XCTAssertTrue(connector.contains("SharedMemoryVirtualMicSource(map:"))
         XCTAssertTrue(pbxproj.contains("XCLocalSwiftPackageReference") || pbxproj.contains("relativePath = Shared"))
     }
 

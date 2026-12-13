@@ -40,7 +40,6 @@
 		A0BBB061A75F73AA55353F64 /* ArchitectureInvariantTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6A4A7DEB580067B3A16026C /* ArchitectureInvariantTests.swift */; };
 		A2E632393FFF24292D159231 /* Atomics in Frameworks */ = {isa = PBXBuildFile; productRef = ABC755F571079F1637B8CFDA /* Atomics */; };
 		A11C00000000000000000022 /* SonarVoiceShared in Frameworks */ = {isa = PBXBuildFile; productRef = A11C00000000000000000021 /* SonarVoiceShared */; };
-		A11C00000000000000000024 /* SonarVoiceShared in Frameworks */ = {isa = PBXBuildFile; productRef = A11C00000000000000000023 /* SonarVoiceShared */; };
 		A11C00000000000000000011 /* VirtualMicSinkConnector.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11C00000000000000000010 /* VirtualMicSinkConnector.swift */; };
 		A11C00000000000000000013 /* VirtualMicSinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11C00000000000000000012 /* VirtualMicSinkTests.swift */; };
 		A11C00000000000000000015 /* AudioDeviceUtilsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11C00000000000000000014 /* AudioDeviceUtilsTests.swift */; };
@@ -144,14 +143,6 @@
 			files = (
 				A2E632393FFF24292D159231 /* Atomics in Frameworks */,
 				A11C00000000000000000022 /* SonarVoiceShared in Frameworks */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		A11C00000000000000000025 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				A11C00000000000000000024 /* SonarVoiceShared in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -334,7 +325,6 @@
 			buildConfigurationList = 62D188F9430C3FB478A6D9A5 /* Build configuration list for PBXNativeTarget "SonarVoiceTests" */;
 			buildPhases = (
 				CA3264B6E6ED8A3F11300F34 /* Sources */,
-				A11C00000000000000000025 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -343,7 +333,6 @@
 			);
 			name = SonarVoiceTests;
 			packageProductDependencies = (
-				A11C00000000000000000023 /* SonarVoiceShared */,
 			);
 			productName = SonarVoiceTests;
 			productReference = DC3C4953AE7ED21D5CF42587 /* SonarVoiceTests.xctest */;
@@ -534,6 +523,10 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.sonarvoice.SonarVoiceTests;
 				SDKROOT = macosx;
+				SWIFT_INCLUDE_PATHS = (
+					"$(inherited)",
+					"$(BUILT_PRODUCTS_DIR)",
+				);
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SonarVoice.app/Contents/MacOS/SonarVoice";
 			};
 			name = Debug;
@@ -717,6 +710,10 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.sonarvoice.SonarVoiceTests;
 				SDKROOT = macosx;
+				SWIFT_INCLUDE_PATHS = (
+					"$(inherited)",
+					"$(BUILT_PRODUCTS_DIR)",
+				);
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SonarVoice.app/Contents/MacOS/SonarVoice";
 			};
 			name = Release;
@@ -778,11 +775,6 @@
 			productName = Atomics;
 		};
 		A11C00000000000000000021 /* SonarVoiceShared */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = A11C00000000000000000020 /* XCLocalSwiftPackageReference "Shared" */;
-			productName = SonarVoiceShared;
-		};
-		A11C00000000000000000023 /* SonarVoiceShared */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = A11C00000000000000000020 /* XCLocalSwiftPackageReference "Shared" */;
 			productName = SonarVoiceShared;

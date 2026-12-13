@@ -59,6 +59,24 @@ final class VirtualMicSinkConnector {
 
     init(makeSink: @escaping () throws -> SharedMemoryVirtualMicSink = defaultFactory) {
         self.makeSink = makeSink
+        retainPOSIXSymbolsForHostedTests()
+    }
+
+    /// The unit-test bundle is hosted by this app and does not link
+    /// `SonarVoiceShared` again. Reference the POSIX helpers the tests call so
+    /// those static-archive members stay in the app executable for BUNDLE_LOADER.
+    @_optimize(none)
+    private func retainPOSIXSymbolsForHostedTests() {
+        guard ProcessInfo.processInfo.environment["SONARVOICE_LINK_POSIX_SHM"] == "1" else { return }
+        let name = "/sv.hosted.\(ProcessInfo.processInfo.processIdentifier)"
+        guard let map = try? SharedMemoryMap(name: name, create: true, unlinkOnDeinit: true) else { return }
+        let sink = SharedMemoryVirtualMicSink(map: map)
+        let source = SharedMemoryVirtualMicSource(map: map)
+        var sample: Float32 = 0
+        _ = source.isWriterAlive
+        _ = source.publishedSampleRateHz
+        _ = source.ring.readMono(&sample, frameCount: 1)
+        sink.write(monoFrames: &sample, frameCount: 1, sampleRate: 48_000)
     }
 
     /// Control queue only. Mapping / Mach lookup happens here, never in the IO block.
