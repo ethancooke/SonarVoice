@@ -1,0 +1,74 @@
+# Standalone XcodeGen spec for the HAL driver.
+# Generate with:  xcodegen generate --spec Driver/project.yml
+#
+# Intentionally separate from the app's root project.yml so the parallel
+# app PR can own that file. After merge the root spec can `include:` this
+# file or add a Driver target that points at Driver/Sources.
+
+name: SonarVoiceDriver
+
+options:
+  bundleIdPrefix: com.sonarvoice
+  deploymentTarget:
+    macOS: "14.2"
+  createIntermediateGroups: true
+  xcodeVersion: "16"
+
+packages:
+  SonarVoiceShared:
+    path: ../Shared
+
+settings:
+  base:
+    MACOSX_DEPLOYMENT_TARGET: "14.2"
+    ARCHS: arm64
+    VALID_ARCHS: arm64
+    EXCLUDED_ARCHS: x86_64
+    SUPPORTED_PLATFORMS: macosx
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+    # Swift is in the OS on macOS 14.2+; do not nest libswift dylibs in a HAL plug-in.
+    ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: NO
+  configs:
+    Debug:
+      ONLY_ACTIVE_ARCH: YES
+    Release:
+      ONLY_ACTIVE_ARCH: NO
+
+targets:
+  SonarVoice:
+    type: bundle
+    platform: macOS
+    sources:
+      - path: Sources
+    dependencies:
+      - package: SonarVoiceShared
+        product: SonarVoiceShared
+    info:
+      path: Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sonarvoice.driver
+        PRODUCT_NAME: SonarVoice
+        EXECUTABLE_NAME: SonarVoice
+        WRAPPER_EXTENSION: driver
+        MACH_O_TYPE: mh_bundle
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Info.plist
+        COMBINE_HIDPI_IMAGES: YES
+        DEFINES_MODULE: NO
+        SKIP_INSTALL: NO
+        INSTALL_PATH: "$(LOCAL_LIBRARY_DIR)/Audio/Plug-Ins/HAL"
+        LD_RUNPATH_SEARCH_PATHS: "@loader_path/../Frameworks /usr/lib/swift"
+
+schemes:
+  SonarVoiceDriver:
+    build:
+      targets:
+        SonarVoice: all
+    run:
+      config: Debug
+    archive:
+      config: Release

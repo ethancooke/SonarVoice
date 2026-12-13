@@ -1,0 +1,144 @@
+import SonarVoiceShmC
+import XCTest
+@testable import SonarVoiceShared
+
+final class RingTests: XCTestCase {
+    private var map: SharedMemoryMap!
+    private var sink: SharedMemoryVirtualMicSink!
+    private var source: SharedMemoryVirtualMicSource!
+
+    override func setUpWithError() throws {
+        let name = "/svt.\(ProcessInfo.processInfo.processIdentifier).\(Int.random(in: 0..<1_000_000))"
+        map = try SharedMemoryMap(name: name, create: true, unlinkOnDeinit: true)
+        SPSCFloatRing.initializeHeader(map.header)
+        sink = SharedMemoryVirtualMicSink(map: map)
+        source = SharedMemoryVirtualMicSource(map: map)
+    }
+
+    override func tearDown() {
+        sink = nil
+        source = nil
+        map = nil
+    }
+
+    func testWraparoundPreservesOrder() {
+        let cap = VirtualMicContract.ringCapacityFrames
+        let chunk = 1000
+        var seq: Float32 = 0
+        writeRamp(count: cap - 10, start: &seq)
+        var out = [Float32](repeating: 0, count: 20)
+        out.withUnsafeMutableBufferPointer { buf in
+            _ = source.ring.readMono(buf.baseAddress!, frameCount: 20)
+        }
+        XCTAssertEqual(out.first, 0)
+        XCTAssertEqual(out.last, 19)
+
+        writeRamp(count: chunk, start: &seq)
+        let remaining = cap - 10 - 20 + chunk
+        var all = [Float32](repeating: -1, count: remaining)
+        all.withUnsafeMutableBufferPointer { buf in
+            let got = source.ring.readMono(buf.baseAddress!, frameCount: remaining)
+            XCTAssertEqual(got, remaining)
+        }
+        XCTAssertEqual(all.first, 20)
+        XCTAssertEqual(all.last, Float32(cap - 10 + chunk - 1))
+    }
+
+    func testOverrunDropsOldestAndCounts() {
+        let cap = VirtualMicContract.ringCapacityFrames
+        var seq: Float32 = 0
+        writeRamp(count: cap, start: &seq)
+        XCTAssertEqual(source.overrunCount, 0)
+        writeRamp(count: 8, start: &seq)
+        XCTAssertEqual(source.overrunCount, 1)
+        var out = [Float32](repeating: 0, count: cap)
+        out.withUnsafeMutableBufferPointer { buf in
+            _ = source.ring.readMono(buf.baseAddress!, frameCount: cap)
+        }
+        XCTAssertEqual(out.first, 8)
+        XCTAssertEqual(out.last, Float32(cap + 7))
+    }
+
+    func testUnderrunFillsSilenceAndCounts() {
+        var one: Float32 = 1.5
+        sink.write(monoFrames: &one, frameCount: 1, sampleRate: 48_000)
+        var out = [Float32](repeating: 9, count: 4)
+        out.withUnsafeMutableBufferPointer { buf in
+            let got = source.ring.readMono(buf.baseAddress!, frameCount: 4)
+            XCTAssertEqual(got, 1)
+        }
+        XCTAssertEqual(out[0], 1.5)
+        XCTAssertEqual(out[1], 0)
+        XCTAssertEqual(out[2], 0)
+        XCTAssertEqual(out[3], 0)
+        XCTAssertEqual(source.underrunCount, 1)
+    }
+
+    func testStaleHeartbeatReadsSilence() {
+        var tone: Float32 = 0.25
+        sink.write(monoFrames: &tone, frameCount: 1, sampleRate: 48_000)
+        XCTAssertTrue(source.isWriterAlive)
+
+        let stale = HostTime.now() &- HostTime.nanosecondsToTicks(500_000_000)
+        sv_atomic_store_u64(&map.header.pointee.heartbeatHostTime, stale)
+        XCTAssertFalse(source.isWriterAlive)
+
+        var out = [Float32](repeating: 7, count: 4)
+        out.withUnsafeMutableBufferPointer { buf in
+            source.readInput(into: buf.baseAddress!, frames: 2, channels: 2)
+        }
+        XCTAssertEqual(out, [0, 0, 0, 0])
+    }
+
+    func testStereoDupDuplicatesMono() {
+        let frames: [Float32] = [0.1, 0.2, 0.3]
+        frames.withUnsafeBufferPointer { buf in
+            sink.write(monoFrames: buf.baseAddress!, frameCount: 3, sampleRate: 48_000)
+        }
+        var out = [Float32](repeating: 0, count: 6)
+        out.withUnsafeMutableBufferPointer { buf in
+            source.readInput(into: buf.baseAddress!, frames: 3, channels: 2)
+        }
+        XCTAssertEqual(out[0], 0.1)
+        XCTAssertEqual(out[1], 0.1)
+        XCTAssertEqual(out[2], 0.2)
+        XCTAssertEqual(out[3], 0.2)
+        XCTAssertEqual(out[4], 0.3)
+        XCTAssertEqual(out[5], 0.3)
+    }
+
+    func testMonoReadDoesNotDuplicate() {
+        sink.setChannelMode(.mono)
+        XCTAssertEqual(source.publishedChannelMode, .mono)
+        let frames: [Float32] = [-0.5, 0.5]
+        frames.withUnsafeBufferPointer { buf in
+            sink.write(monoFrames: buf.baseAddress!, frameCount: 2, sampleRate: 44_100)
+        }
+        XCTAssertEqual(source.publishedSampleRateHz, 44_100)
+        var out = [Float32](repeating: 0, count: 2)
+        out.withUnsafeMutableBufferPointer { buf in
+            source.readInput(into: buf.baseAddress!, frames: 2, channels: 1)
+        }
+        XCTAssertEqual(out[0], -0.5)
+        XCTAssertEqual(out[1], 0.5)
+    }
+
+    func testEmptyRingWithoutHeartbeatIsSilence() {
+        var out = [Float32](repeating: 3, count: 2)
+        out.withUnsafeMutableBufferPointer { buf in
+            source.readInput(into: buf.baseAddress!, frames: 1, channels: 2)
+        }
+        XCTAssertEqual(out, [0, 0])
+    }
+
+    private func writeRamp(count: Int, start: inout Float32) {
+        var buf = [Float32](repeating: 0, count: count)
+        for i in 0..<count {
+            buf[i] = start + Float32(i)
+        }
+        start += Float32(count)
+        buf.withUnsafeBufferPointer { ptr in
+            sink.write(monoFrames: ptr.baseAddress!, frameCount: count, sampleRate: 48_000)
+        }
+    }
+}

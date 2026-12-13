@@ -1,0 +1,4 @@
+SonarVoiceDriver.xcodeproj/
+build/
+DerivedData/
+*.driver
