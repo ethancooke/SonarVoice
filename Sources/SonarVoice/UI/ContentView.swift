@@ -278,7 +278,7 @@ private struct FooterCard<Header: View, Content: View>: View {
     init(
         _ title: String,
         @ViewBuilder headerTrailing: @escaping () -> Header = { EmptyView() },
-        @ViewBuilder content: () -> Content
+        @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
         self.headerTrailing = headerTrailing
