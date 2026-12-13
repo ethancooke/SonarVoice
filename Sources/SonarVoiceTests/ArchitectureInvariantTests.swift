@@ -265,6 +265,14 @@ final class ArchitectureInvariantTests: XCTestCase {
         XCTAssertFalse(source.contains("CATapDescription"))
         XCTAssertFalse(source.contains("AudioHardwareCreateAggregateDevice"))
         XCTAssertTrue(source.contains("VirtualMicSink"))
+        XCTAssertTrue(source.contains("requestInputFloat32"))
+        XCTAssertTrue(source.contains("restrictIOProcToInputStreams"))
+        XCTAssertTrue(source.contains("mixCapturedInput"))
+        XCTAssertTrue(source.contains("wantsRunning"))
+        XCTAssertTrue(source.contains("setIOConsumerActive"))
+        let utils = stripComments(from: try readRepoFile("Sources/SonarVoice/Audio/AudioDeviceUtils.swift"))
+        XCTAssertTrue(utils.contains("kAudioDevicePropertyStreamFormat"))
+        XCTAssertTrue(utils.contains("kAudioDevicePropertyIOProcStreamUsage"))
     }
 
     func testVirtualMicSinkDocumentsRealtimeContract() throws {

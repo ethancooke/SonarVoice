@@ -45,6 +45,9 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     private var currentInputDeviceID = AudioObjectID(kAudioObjectUnknown)
     private var selectedInputUID: String?
     private var pendingRestart = false
+    /// User/engine intent to capture. Device-change debounce only restarts when
+    /// this is still true after Stop has run.
+    private var wantsRunning = false
 
     private let virtualMicSink: VirtualMicSink
 
@@ -159,11 +162,17 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     // MARK: - AudioEngineProtocol
 
     func start() {
-        controlQueue.async { self.startOnQueue() }
+        controlQueue.async {
+            self.wantsRunning = true
+            self.startOnQueue()
+        }
     }
 
     func stop() {
-        controlQueue.async { self.stopOnQueue() }
+        controlQueue.async {
+            self.wantsRunning = false
+            self.stopOnQueue()
+        }
     }
 
     func setBypass(_ bypassed: Bool) {
@@ -202,7 +211,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
             guard self.selectedInputUID != uid else { return }
             self.selectedInputUID = uid
             self.deviceLogger.info("Input device selection changed to \(uid ?? "system default", privacy: .public)")
-            if case .running = self.state {
+            if self.wantsRunning {
                 self.stopOnQueue()
                 self.startOnQueue()
             }
@@ -232,6 +241,14 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
             deviceLogger.info("Input device: \(inputName, privacy: .public) (uid: \(inputUID, privacy: .public), \(inputRate) Hz)")
 
             setBufferFrameSize(512, on: inputID)
+            guard let inputFormat = AudioDeviceUtils.requestInputFloat32(inputID, sampleRate: inputRate) else {
+                throw AudioEngineError.unsupportedFormat
+            }
+            deviceLogger.info("""
+                Input format: \(inputFormat.mSampleRate) Hz, \
+                \(inputFormat.mChannelsPerFrame) ch, \
+                flags \(inputFormat.mFormatFlags) (Float32 required)
+                """)
 
             renderContext.smoothingCoeff = GainMath.smoothingCoefficient(
                 timeConstant: Self.gainSmoothingSeconds, sampleRate: inputRate)
@@ -255,8 +272,13 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
                         analyzer: analyzer,
                         sink: virtualMicSink)),
                 "AudioDeviceCreateIOProcIDWithBlock")
-            ioProcID = newProcID
-            try check(AudioDeviceStart(inputID, newProcID), "AudioDeviceStart")
+            guard let procID = newProcID else {
+                throw AudioEngineError.coreAudio("AudioDeviceCreateIOProcIDWithBlock", -1)
+            }
+            ioProcID = procID
+            AudioDeviceUtils.restrictIOProcToInputStreams(deviceID: inputID, procID: procID)
+            eq.setIOConsumerActive(true)
+            try check(AudioDeviceStart(inputID, procID), "AudioDeviceStart")
 
             currentInputDeviceID = inputID
             installDeviceListeners(inputDeviceID: inputID)
@@ -304,6 +326,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
             status = AudioDeviceDestroyIOProcID(currentInputDeviceID, procID)
             if status != noErr { logger.error("AudioDeviceDestroyIOProcID failed (OSStatus: \(status))") }
         }
+        eq.setIOConsumerActive(false)
         ioProcID = nil
         currentInputDeviceID = kAudioObjectUnknown
         analyzer.stop()
@@ -331,21 +354,14 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
             let inABL = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inInputData))
             Self.publishInputActivity(context: context, inABL: inABL)
 
-            guard let first = inABL.first, let inData = first.mData else { return }
-            let inChannels = max(Int(first.mNumberChannels), 1)
-            let bytesPerSample = MemoryLayout<Float32>.size
-            let frames = Int(first.mDataByteSize) / (bytesPerSample * inChannels)
-            let count = min(frames, RenderContext.mixCapacity)
-            guard count > 0 else { return }
-
             let mode = InputChannelMode(rawValueUInt32: context.channelModeBits.load(ordering: .relaxed))
             let mix = context.mixBuffer
-            InputChannelSelector.mix(
-                source: inData.assumingMemoryBound(to: Float32.self),
-                frameCount: count,
-                channelCount: inChannels,
+            let count = Self.mixCapturedInput(
+                inABL: inABL,
                 mode: mode,
-                destination: mix)
+                destination: mix,
+                capacity: RenderContext.mixCapacity)
+            guard count > 0 else { return }
 
             Self.publishPeak(mix, count: count, peakBits: context.inputPeakBits, clipLatch: context.inputClipLatched)
 
@@ -394,6 +410,57 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
             let rate = Double(bitPattern: context.sampleRateBits.load(ordering: .relaxed))
             sink.writeMono(frames: UnsafePointer(mix), count: count, sampleRate: rate)
         }
+    }
+
+    /// Walks every ABL buffer so deinterleaved HAL capture (one buffer per
+    /// channel, `mNumberChannels == 1`) still exposes channel 2 and L+R sum.
+    /// Interleaved buffers (one buffer, N channels) keep stride-N addressing.
+    /// Returns frames written into `destination`. RT-safe: no allocations.
+    private static func mixCapturedInput(
+        inABL: UnsafeMutableAudioBufferListPointer,
+        mode: InputChannelMode,
+        destination: UnsafeMutablePointer<Float32>,
+        capacity: Int
+    ) -> Int {
+        var channel0: UnsafePointer<Float32>?
+        var stride0 = 1
+        var channel1: UnsafePointer<Float32>?
+        var stride1 = 1
+        var frames = Int.max
+        var assigned = 0
+        let bytesPerSample = MemoryLayout<Float32>.size
+
+        for i in 0..<inABL.count {
+            let buf = inABL[i]
+            guard let data = buf.mData, buf.mDataByteSize > 0 else { continue }
+            let channels = max(Int(buf.mNumberChannels), 1)
+            let bufferFrames = Int(buf.mDataByteSize) / (bytesPerSample * channels)
+            guard bufferFrames > 0 else { continue }
+            frames = min(frames, bufferFrames)
+            let base = data.assumingMemoryBound(to: Float32.self)
+            var channel = 0
+            while channel < channels && assigned < 2 {
+                if assigned == 0 {
+                    channel0 = UnsafePointer(base + channel)
+                    stride0 = channels
+                } else {
+                    channel1 = UnsafePointer(base + channel)
+                    stride1 = channels
+                }
+                assigned += 1
+                channel += 1
+            }
+            if assigned >= 2 { break }
+        }
+
+        guard assigned > 0, frames != Int.max else { return 0 }
+        let count = min(frames, capacity)
+        let first = channel0.map { CapturedChannel(samples: $0, stride: stride0) }
+        let second = channel1.map { CapturedChannel(samples: $0, stride: stride1) }
+        InputChannelSelector.mixStrided(
+            channel0: first, channel1: second,
+            frameCount: count, mode: mode, destination: destination)
+        return count
     }
 
     private static func publishInputActivity(
@@ -496,6 +563,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
         controlQueue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self else { return }
             self.pendingRestart = false
+            guard self.wantsRunning else { return }
             self.stopOnQueue()
             self.startOnQueue()
         }

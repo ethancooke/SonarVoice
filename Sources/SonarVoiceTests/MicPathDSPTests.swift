@@ -45,6 +45,37 @@ final class InputChannelSelectorTests: XCTestCase {
         XCTAssertEqual(dest[1], 0.3, accuracy: 1e-6)
     }
 
+    func testPlanarBuffersFeedChannel2AndSum() {
+        let left: [Float32] = [0.5, 0.8]
+        let right: [Float32] = [-0.25, -0.1]
+        var dest = [Float32](repeating: 0, count: 2)
+        left.withUnsafeBufferPointer { l in
+            right.withUnsafeBufferPointer { r in
+                dest.withUnsafeMutableBufferPointer { dst in
+                    InputChannelSelector.mixStrided(
+                        channel0: CapturedChannel(samples: l.baseAddress!, stride: 1),
+                        channel1: CapturedChannel(samples: r.baseAddress!, stride: 1),
+                        frameCount: 2, mode: .channel2, destination: dst.baseAddress!)
+                }
+            }
+        }
+        XCTAssertEqual(dest[0], -0.25)
+        XCTAssertEqual(dest[1], -0.1)
+
+        left.withUnsafeBufferPointer { l in
+            right.withUnsafeBufferPointer { r in
+                dest.withUnsafeMutableBufferPointer { dst in
+                    InputChannelSelector.mixStrided(
+                        channel0: CapturedChannel(samples: l.baseAddress!, stride: 1),
+                        channel1: CapturedChannel(samples: r.baseAddress!, stride: 1),
+                        frameCount: 2, mode: .sum, destination: dst.baseAddress!)
+                }
+            }
+        }
+        XCTAssertEqual(dest[0], 0.125, accuracy: 1e-6)
+        XCTAssertEqual(dest[1], 0.35, accuracy: 1e-6)
+    }
+
     func testMonoDeviceFallsBackForChannel2AndSum() {
         let source: [Float32] = [0.4, 0.6]
         var dest = [Float32](repeating: -1, count: 2)

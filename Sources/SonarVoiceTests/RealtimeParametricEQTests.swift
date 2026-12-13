@@ -183,6 +183,30 @@ final class RealtimeParametricEQTests: XCTestCase {
         XCTAssertEqual(buffer, original)
     }
 
+    func testIdleAppliesDoNotNeedTheIOThread() {
+        let eq = RealtimeParametricEQ()
+        // Fill far past ring capacity with nobody draining — this used to
+        // busy-wait forever because drainCommands only ran on the IO thread.
+        let start = Date()
+        for i in 0..<20 {
+            let bands = (0..<RealtimeParametricEQ.maxBands).map { band in
+                EQBand(type: .peaking, frequency: 200 * Double(band + 1),
+                       gain: Double(i % 5), q: 1.0)
+            }
+            eq.apply(bands: bands, sampleRate: fs)
+        }
+        eq.apply(bands: [EQBand(type: .peaking, frequency: 1000, gain: 6, q: 1.0)], sampleRate: fs)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.0, "idle apply must not spin on a full ring")
+
+        var buffer = makeMonoSine(frequency: 1000, frames: 8192)
+        let inputRMS = rms(buffer, settle: 1024)
+        buffer.withUnsafeMutableBufferPointer { ptr in
+            eq.processMono(ptr.baseAddress!, frameCount: 8192)
+        }
+        let gainDB = 20 * log10(rms(buffer, settle: 1024) / inputRMS)
+        XCTAssertEqual(gainDB, 6.0, accuracy: 0.3, "last idle apply must be live without drainCommands")
+    }
+
     func testManyApplyCallsDoNotStallOrCorrupt() {
         let eq = RealtimeParametricEQ()
         // Push far more profile swaps than the ring holds, draining between some

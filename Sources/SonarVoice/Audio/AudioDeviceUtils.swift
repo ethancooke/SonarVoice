@@ -129,6 +129,143 @@ public enum AudioDeviceUtils {
         return status == noErr && alive != 0
     }
 
+    public static func inputStreamIDs(_ deviceID: AudioDeviceID) -> [AudioStreamID] {
+        var addr = address(kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput)
+        var size: UInt32 = 0
+        var status = AudioObjectGetPropertyDataSize(deviceID, &addr, 0, nil, &size)
+        guard status == noErr, size > 0 else { return [] }
+        let count = Int(size) / MemoryLayout<AudioStreamID>.size
+        var ids = [AudioStreamID](repeating: 0, count: count)
+        status = AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &ids)
+        guard status == noErr else { return [] }
+        return ids
+    }
+
+    /// Current input-scope mix format, or the first input stream's virtual format.
+    public static func inputStreamFormat(_ deviceID: AudioDeviceID) -> AudioStreamBasicDescription? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamFormat,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain)
+        if let format = getASBD(deviceID, &addr) {
+            return format
+        }
+        guard let streamID = inputStreamIDs(deviceID).first else { return nil }
+        var streamAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioStreamPropertyVirtualFormat,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        return getASBD(streamID, &streamAddr)
+    }
+
+    /// Requests 32-bit float PCM on the input scope, keeping rate/channel layout.
+    /// Returns the format the HAL will actually deliver, or nil if it is not Float32.
+    @discardableResult
+    public static func requestInputFloat32(_ deviceID: AudioDeviceID, sampleRate: Double) -> AudioStreamBasicDescription? {
+        guard var current = inputStreamFormat(deviceID) else { return nil }
+        if isFloat32PCM(current) { return current }
+
+        var desired = current
+        let nonInterleaved = (current.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
+        desired.mFormatID = kAudioFormatLinearPCM
+        desired.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked
+        if nonInterleaved {
+            desired.mFormatFlags |= kAudioFormatFlagIsNonInterleaved
+        }
+        desired.mBitsPerChannel = 32
+        desired.mFramesPerPacket = 1
+        if desired.mChannelsPerFrame == 0 {
+            desired.mChannelsPerFrame = UInt32(max(inputChannelCount(deviceID), 1))
+        }
+        if desired.mSampleRate <= 0 {
+            desired.mSampleRate = sampleRate
+        }
+        if nonInterleaved {
+            desired.mBytesPerFrame = 4
+            desired.mBytesPerPacket = 4
+        } else {
+            desired.mBytesPerFrame = 4 * desired.mChannelsPerFrame
+            desired.mBytesPerPacket = desired.mBytesPerFrame
+        }
+
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamFormat,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        _ = AudioObjectSetPropertyData(deviceID, &addr, 0, nil, size, &desired)
+
+        if let updated = inputStreamFormat(deviceID), isFloat32PCM(updated) {
+            return updated
+        }
+
+        // Device-level set refused: try each input stream's virtual format.
+        for streamID in inputStreamIDs(deviceID) {
+            var streamAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioStreamPropertyVirtualFormat,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain)
+            size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+            var streamFormat = desired
+            _ = AudioObjectSetPropertyData(streamID, &streamAddr, 0, nil, size, &streamFormat)
+        }
+        current = inputStreamFormat(deviceID) ?? current
+        return isFloat32PCM(current) ? current : nil
+    }
+
+    public static func isFloat32PCM(_ format: AudioStreamBasicDescription) -> Bool {
+        format.mFormatID == kAudioFormatLinearPCM
+            && (format.mFormatFlags & kAudioFormatFlagIsFloat) != 0
+            && format.mBitsPerChannel == 32
+    }
+
+    /// Restricts `procID` to input-scope streams so combo devices do not deliver
+    /// (or expect) output buffers in the same IOProc. Non-fatal if the HAL refuses.
+    public static func restrictIOProcToInputStreams(
+        deviceID: AudioDeviceID,
+        procID: AudioDeviceIOProcID
+    ) {
+        let streamCount = inputStreamIDs(deviceID).count
+        guard streamCount > 0 else { return }
+
+        let extra = MemoryLayout<UInt32>.stride * max(streamCount - 1, 0)
+        let byteCount = MemoryLayout<AudioHardwareIOProcStreamUsage>.size + extra
+        let raw = UnsafeMutableRawPointer.allocate(
+            byteCount: byteCount,
+            alignment: MemoryLayout<AudioHardwareIOProcStreamUsage>.alignment)
+        defer { raw.deallocate() }
+        raw.initializeMemory(as: UInt8.self, repeating: 0, count: byteCount)
+
+        let usage = raw.assumingMemoryBound(to: AudioHardwareIOProcStreamUsage.self)
+        usage.pointee.mIOProc = unsafeBitCast(procID, to: UnsafeMutableRawPointer.self)
+        usage.pointee.mNumberIOProcs = UInt32(streamCount)
+        if let onOffset = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn) {
+            let onPtr = raw.advanced(by: onOffset).assumingMemoryBound(to: UInt32.self)
+            for index in 0..<streamCount {
+                onPtr[index] = 1
+            }
+        }
+
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyIOProcStreamUsage,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain)
+        let status = AudioObjectSetPropertyData(
+            deviceID, &addr, 0, nil, UInt32(byteCount), raw)
+        if status != noErr {
+            logger.warning(
+                "Could not set IOProc stream usage (OSStatus: \(status)) — combo-device output streams may still be present")
+        }
+    }
+
+    private static func getASBD(_ objectID: AudioObjectID, _ addr: inout AudioObjectPropertyAddress) -> AudioStreamBasicDescription? {
+        var format = AudioStreamBasicDescription()
+        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        let status = AudioObjectGetPropertyData(objectID, &addr, 0, nil, &size, &format)
+        guard status == noErr, format.mFormatID != 0 else { return nil }
+        return format
+    }
+
     // MARK: - Private
 
     private static func copyStringProperty(_ objectID: AudioObjectID, selector: AudioObjectPropertySelector) -> String? {

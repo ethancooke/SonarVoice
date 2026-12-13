@@ -13,12 +13,15 @@ import Glibc
 /// Roles and threading contract:
 /// - **Producer side** (`apply(bands:sampleRate:)`, `requestStateReset()`): call
 ///   from exactly one non-realtime thread at a time (the engine's control queue).
-///   Coefficients are computed here, never on the audio thread. If the ring is
-///   momentarily full the producer sleeps briefly and retries — it is not RT.
+///   Coefficients are computed here, never on the audio thread. While the IO
+///   consumer is inactive, commands are applied directly (the ring is not used).
+///   While IO is running, commands go through the SPSC ring; a full ring retries
+///   briefly then drops the remainder of that publish so the control queue can
+///   never wedge behind `usleep` when the IO thread is not draining.
 /// - **Consumer side** (`drainCommands()`, `processMono(_:frameCount:)`,
-///   `resetState()`): call only from the realtime IO thread. No allocations, no
-///   locks, no ObjC — just pointer math over preallocated storage and two atomic
-///   index loads per drain.
+///   `resetState()`): call only from the realtime IO thread (or from the producer
+///   after IO has stopped). No allocations, no locks, no ObjC — just pointer math
+///   over preallocated storage and two atomic index loads per drain.
 ///
 /// Everything is preallocated for `maxBands` at init; nothing grows or frees
 /// while audio runs.
@@ -58,6 +61,10 @@ public final class RealtimeParametricEQ {
     private let head = ManagedAtomic<Int>(0)
     /// Producer (write) index — stored by the producer, loaded by the RT thread.
     private let tail = ManagedAtomic<Int>(0)
+    /// True only while a HAL IOProc is running and will call `drainCommands()`.
+    /// When false, the producer mutates consumer state directly so profile loads
+    /// cannot fill the ring with nobody listening.
+    private let ioConsumerActive = ManagedAtomic<Bool>(false)
 
     // MARK: - Consumer-owned processing state (RT thread only after start)
 
@@ -85,38 +92,92 @@ public final class RealtimeParametricEQ {
 
     // MARK: - Producer API (single non-RT thread)
 
+    /// Marks whether the realtime IO thread will drain the ring. Engine start
+    /// sets this true immediately before `AudioDeviceStart`; stop sets it false
+    /// after the IOProc is destroyed and drains any leftover commands.
+    public func setIOConsumerActive(_ active: Bool) {
+        if !active {
+            drainCommands()
+        }
+        ioConsumerActive.store(active, ordering: .releasing)
+    }
+
     /// Computes coefficients for `bands` and publishes them to the audio thread.
     /// Bands beyond `maxBands` are ignored. Returns the number of bands applied.
     @discardableResult
     public func apply(bands: [EQBand], sampleRate: Double) -> Int {
         let applied = Array(bands.prefix(Self.maxBands))
-        for (index, band) in applied.enumerated() {
-            push(Command(kind: .setCoefficients,
-                         index: UInt32(index),
-                         coefficients: .forBand(band, sampleRate: sampleRate)))
+        if !ioConsumerActive.load(ordering: .acquiring) {
+            applyImmediately(applied, sampleRate: sampleRate)
+            return applied.count
         }
-        push(Command(kind: .setBandCount, index: UInt32(applied.count)))
+        for (index, band) in applied.enumerated() {
+            let command = Command(kind: .setCoefficients,
+                                  index: UInt32(index),
+                                  coefficients: .forBand(band, sampleRate: sampleRate))
+            if !push(command) {
+                // IO stopped (or ring wedged). Fold the rest of this profile in
+                // directly so the control queue is never stuck in usleep.
+                if !ioConsumerActive.load(ordering: .acquiring) {
+                    applyImmediately(applied, sampleRate: sampleRate)
+                }
+                return applied.count
+            }
+        }
+        if !push(Command(kind: .setBandCount, index: UInt32(applied.count))) {
+            if !ioConsumerActive.load(ordering: .acquiring) {
+                applyImmediately(applied, sampleRate: sampleRate)
+            }
+        }
         return applied.count
     }
 
     /// Asks the audio thread to clear filter state (e.g. after a discontinuity).
     public func requestStateReset() {
-        push(Command(kind: .resetState))
+        if !ioConsumerActive.load(ordering: .acquiring) {
+            resetState()
+            return
+        }
+        if !push(Command(kind: .resetState)) {
+            if !ioConsumerActive.load(ordering: .acquiring) {
+                resetState()
+            }
+        }
     }
 
-    private func push(_ command: Command) {
-        // Producer is never the RT thread; if the ring is briefly full (only
-        // plausible if audio is stalled), sleep and retry rather than drop.
-        while true {
+    /// Bounded SPSC push. Returns false if the ring stayed full (IO stalled or
+    /// stopped). Never spins without a cap.
+    @discardableResult
+    private func push(_ command: Command) -> Bool {
+        // ~32 ms of 500 µs sleeps: enough for a healthy IO thread to drain a
+        // full profile, not enough to freeze start/stop behind a dead consumer.
+        for _ in 0..<64 {
             let currentTail = tail.load(ordering: .relaxed)
             let currentHead = head.load(ordering: .acquiring)
             if currentTail - currentHead < Self.ringCapacity {
                 ring[currentTail & Self.ringMask] = command
                 tail.store(currentTail + 1, ordering: .releasing)
-                return
+                return true
+            }
+            if !ioConsumerActive.load(ordering: .acquiring) {
+                return false
             }
             usleep(500)
         }
+        return false
+    }
+
+    private func applyImmediately(_ bands: [EQBand], sampleRate: Double) {
+        for (index, band) in bands.enumerated() {
+            coefficients[index] = .forBand(band, sampleRate: sampleRate)
+        }
+        let newCount = bands.count
+        if newCount > activeBandCount {
+            for band in activeBandCount..<newCount {
+                clearState(band: band)
+            }
+        }
+        activeBandCount = newCount
     }
 
     // MARK: - Consumer API (realtime thread only)
