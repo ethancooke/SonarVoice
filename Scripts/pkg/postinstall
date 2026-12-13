@@ -1,0 +1,15 @@
+#!/bin/bash
+# pkgbuild --scripts Scripts/pkg  (this file must be named postinstall)
+set -euo pipefail
+
+HAL_DIR="/Library/Audio/Plug-Ins/HAL"
+BUNDLE="${HAL_DIR}/SonarVoice.driver"
+
+if [[ -d "${BUNDLE}" ]]; then
+  chown -R root:wheel "${BUNDLE}"
+  chmod -R go-w "${BUNDLE}"
+fi
+
+# Restart the HAL so the plug-in is scanned. Harmless if coreaudiod is not running.
+killall coreaudiod 2>/dev/null || true
+exit 0

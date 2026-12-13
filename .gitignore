@@ -1,0 +1,8 @@
+# Shared / driver local build products (app .gitignore from the parallel PR can merge with this)
+Shared/.build/
+Shared/.swiftpm/
+Driver/DerivedData/
+Driver/build/
+Driver/SonarVoiceDriver.xcodeproj/
+*.pkg
+.DS_Store
