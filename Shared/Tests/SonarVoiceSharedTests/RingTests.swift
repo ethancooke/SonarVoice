@@ -94,6 +94,51 @@ final class RingTests: XCTestCase {
         }
     }
 
+    func testHostileCapacityDoesNotChangeOwnedGeometry() {
+        map.header.pointee.ringCapacityFrames = 0xFFFF_FFFD
+        let poisoned = SPSCFloatRing(region: map.pointer)
+        XCTAssertEqual(poisoned.capacity, VirtualMicContract.ringCapacityFrames)
+        XCTAssertEqual(poisoned.mask, VirtualMicContract.ringCapacityFrames - 1)
+
+        var seq: Float32 = 40
+        writeRamp(count: 4, start: &seq)
+        var out = [Float32](repeating: -1, count: 4)
+        out.withUnsafeMutableBufferPointer { buf in
+            XCTAssertEqual(poisoned.readMono(buf.baseAddress!, frameCount: 4), 4)
+        }
+        XCTAssertEqual(out, [40, 41, 42, 43])
+    }
+
+    func testSecondWriterRejectedUntilLeaseDies() {
+        var lease: UInt32 = 0
+        var recv1: UInt32 = 0
+        var send1: UInt32 = 0
+        XCTAssertEqual(sv_session_port_pair(&recv1, &send1), KERN_SUCCESS)
+        XCTAssertEqual(sv_writer_lease_try_acquire(&lease, send1), KERN_SUCCESS)
+
+        var recv2: UInt32 = 0
+        var send2: UInt32 = 0
+        XCTAssertEqual(sv_session_port_pair(&recv2, &send2), KERN_SUCCESS)
+        XCTAssertEqual(sv_writer_lease_try_acquire(&lease, send2), SV_KERN_WRITER_BUSY)
+
+        sv_session_port_destroy(recv1)
+        XCTAssertEqual(sv_writer_lease_try_acquire(&lease, send2), KERN_SUCCESS)
+
+        sv_session_port_destroy(recv2)
+        if lease != 0 {
+            sv_mach_port_release(lease)
+        }
+    }
+
+    func testTeamIdPolicyFailClosedOnSignedBuildWithoutTeam() {
+        XCTAssertEqual(sv_team_id_policy(0, 0, "ABCDE", "ABCDE"), 0)
+        XCTAssertEqual(sv_team_id_policy(1, 1, nil, nil), 1)
+        XCTAssertEqual(sv_team_id_policy(1, 0, nil, "ABCDE"), 0)
+        XCTAssertEqual(sv_team_id_policy(1, 0, "ABCDE", nil), 0)
+        XCTAssertEqual(sv_team_id_policy(1, 0, "ABCDE", "ABCDE"), 1)
+        XCTAssertEqual(sv_team_id_policy(1, 0, "ABCDE", "XXXXX"), 0)
+    }
+
     func testUnderrunFillsSilenceAndCounts() {
         var one: Float32 = 1.5
         sink.write(monoFrames: &one, frameCount: 1, sampleRate: 48_000)

@@ -61,11 +61,15 @@ SPSC ring with atomics. **There is no Mach round-trip on the IO path** and
 **Why not Mach RPC per buffer:** the realtime `ReadInput` path must not block
 on `mach_msg`. The Mach service is used once at setup to hand over a mapping.
 
-**Access control:** when the driver is Developer ID–signed, `handle_one`
-requires the sender’s Team ID (audit-token `SecCodeCopyGuestWithAttributes`)
-to match the plug-in’s Team ID. Ad-hoc / unsigned local builds cannot do Team
-ID matching; those still require looking up the HAL service (not a 0666 shm
-name). That residual is documented, not claimed as production hardening.
+**Access control:** `handle_one` authenticates the sender (audit token) and
+leases **one writer**. The client sends a session port; a second live client
+is rejected until that port dies. On Developer ID–signed builds, missing self
+Team ID is **deny** (fail closed). The only exception is an explicit ad-hoc /
+unsigned local-dev driver (`kSecCodeSignatureAdhoc`).
+
+**IO geometry:** `ReadInput` uses a ring snapshotted at `Initialize` whose
+capacity is the compile-time `SV_RING_CAPACITY_FRAMES`. It never indexes from
+`header.ringCapacityFrames` in the RW mapping.
 
 **Header init:** `sv_header_initialize_once` CASes `magic` 0 → BUSY, fills
 indices, stores `SVMC` last with release. A second opener never zeros a live

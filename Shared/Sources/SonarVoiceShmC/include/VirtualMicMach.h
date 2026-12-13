@@ -26,10 +26,36 @@ void sv_mach_port_release(unsigned int port);
 
 int sv_mach_server_check_in(const char *name, unsigned int *out_port);
 /// Receive one request and reply with a COPY_SEND of `memory_entry`.
-int sv_mach_server_handle_one(unsigned int service_port, unsigned int memory_entry, uint64_t byte_count);
+/// `inout_writer_session` holds the exclusive writer's session send right
+/// (MACH_PORT_NULL if none). A second live writer is rejected.
+int sv_mach_server_handle_one(unsigned int service_port,
+                              unsigned int memory_entry,
+                              uint64_t byte_count,
+                              unsigned int *inout_writer_session);
 
 /// App: look up the HAL Mach service, receive the memory entry, map it.
-int sv_mach_client_map(const char *name, void **out_ptr, uint64_t *out_size, unsigned int *out_memory_entry);
+/// `out_session_recv` is a receive right the client must hold until disconnect.
+int sv_mach_client_map(const char *name,
+                       void **out_ptr,
+                       uint64_t *out_size,
+                       unsigned int *out_memory_entry,
+                       unsigned int *out_session_recv);
+
+/// Exclusive-writer lease. Returns KERN_SUCCESS and takes `client_send`,
+/// SV_KERN_WRITER_BUSY if a live writer already holds the slot, or a kern error.
+#define SV_KERN_WRITER_BUSY ((int)0x53564259)
+
+int sv_writer_lease_try_acquire(unsigned int *lease_port, unsigned int client_send);
+int sv_port_is_live_send(unsigned int port);
+
+/// Create a receive port with a send right, plus a COPY_SEND for the lease.
+int sv_session_port_pair(unsigned int *out_recv, unsigned int *out_send_copy);
+void sv_session_port_destroy(unsigned int recv);
+
+/// Team-ID gate used by the Mach server. 1 = allow, 0 = deny.
+/// `self_info_ok` is 0 if SecCodeCopySigningInformation(self) failed.
+/// Unsigned/ad-hoc local-dev is the only path that may omit a Team ID.
+int sv_team_id_policy(int self_info_ok, int self_adhoc, const char *self_team, const char *guest_team);
 
 #ifdef __cplusplus
 }
