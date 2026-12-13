@@ -64,10 +64,15 @@ final class AppModel {
             syncOutputLevelPolling(for: engineState)
         }
     }
+    /// Menu-bar extra panel is open. Keeps level polling alive after the main window closes.
+    var menuBarMeterVisible: Bool = false {
+        didSet {
+            guard oldValue != menuBarMeterVisible else { return }
+            syncOutputLevelPolling(for: engineState)
+        }
+    }
 
-    static let outputMeterFloorDBFS: Float = -60
-    private static let clipHoldSeconds: TimeInterval = 2.0
-    private static let peakHoldDecayDB: Float = 0.75
+    static let outputMeterFloorDBFS: Float = MeterLadder.floorDBFS
 
     @ObservationIgnored private var outputLevelTimer: Timer?
     @ObservationIgnored private var inputClipHoldUntil: Date?
@@ -371,21 +376,36 @@ final class AppModel {
     }
 
     func clearInputClipIndicator() {
-        inputClipActive = false
-        inputClipHoldUntil = nil
+        var reading = meterReading(
+            peak: inputPeakDBFS,
+            hold: inputPeakHoldDBFS,
+            clip: inputClipActive,
+            until: inputClipHoldUntil)
+        reading.resetClip()
+        inputClipActive = reading.clipActive
+        inputClipHoldUntil = reading.clipHoldUntil
         audioEngine.clearInputClipLatch()
     }
 
     func clearOutputClipIndicator() {
-        outputClipActive = false
-        outputClipHoldUntil = nil
+        var reading = meterReading(
+            peak: outputPeakDBFS,
+            hold: outputPeakHoldDBFS,
+            clip: outputClipActive,
+            until: outputClipHoldUntil)
+        reading.resetClip()
+        outputClipActive = reading.clipActive
+        outputClipHoldUntil = reading.clipHoldUntil
         audioEngine.clearOutputClipLatch()
     }
 
     private func syncOutputLevelPolling(for state: AudioEngineState) {
         switch state {
         case .running:
-            if metersVisible {
+            if MeterLadder.shouldPoll(
+                engineRunning: true,
+                mainMetersVisible: metersVisible,
+                menuBarMeterVisible: menuBarMeterVisible) {
                 startOutputLevelPolling()
             } else {
                 stopOutputLevelPolling()
@@ -407,7 +427,7 @@ final class AppModel {
 
     private func startOutputLevelPolling() {
         guard outputLevelTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: MeterLadder.pollInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.pollLevels()
             }
@@ -442,6 +462,10 @@ final class AppModel {
             holdUntil: &outputClipHoldUntil)
     }
 
+    private func meterReading(peak: Float, hold: Float, clip: Bool, until: Date?) -> MeterLadder.Reading {
+        MeterLadder.Reading(peakDBFS: peak, holdDBFS: hold, clipActive: clip, clipHoldUntil: until)
+    }
+
     private func pollOnePeak(
         linear: Float,
         latched: Bool,
@@ -451,27 +475,17 @@ final class AppModel {
         clipActive: inout Bool,
         holdUntil: inout Date?
     ) {
-        let db: Float = linear > 1e-9 ? 20 * log10(linear) : Self.outputMeterFloorDBFS
-        let nextPeak = max(db, Self.outputMeterFloorDBFS)
-        if abs(nextPeak - peak) > 0.05
-            || (nextPeak == Self.outputMeterFloorDBFS && peak != Self.outputMeterFloorDBFS) {
-            peak = nextPeak
-        }
-        let currentHold = hold
-        let nextHold = max(currentHold - Self.peakHoldDecayDB, nextPeak)
-        if abs(nextHold - currentHold) > 0.05
-            || (nextHold == Self.outputMeterFloorDBFS && currentHold != Self.outputMeterFloorDBFS) {
-            hold = nextHold
-        }
-        if latched {
-            clipActive = true
-            holdUntil = Date().addingTimeInterval(Self.clipHoldSeconds)
-            clearLatch()
-        }
-        if let until = holdUntil, Date() >= until {
-            clipActive = false
-            holdUntil = nil
-        }
+        var reading = meterReading(peak: peak, hold: hold, clip: clipActive, until: holdUntil)
+        let clear = MeterLadder.ingest(
+            reading: &reading,
+            linearPeak: linear,
+            engineLatched: latched,
+            now: Date())
+        if peak != reading.peakDBFS { peak = reading.peakDBFS }
+        if hold != reading.holdDBFS { hold = reading.holdDBFS }
+        if clipActive != reading.clipActive { clipActive = reading.clipActive }
+        if holdUntil != reading.clipHoldUntil { holdUntil = reading.clipHoldUntil }
+        if clear { clearLatch() }
     }
 
     func toggleEngine() {

@@ -32,6 +32,9 @@ struct MenuBarContent: View {
 
             Toggle("Safety limiter", isOn: $model.limiterEnabled)
 
+            MenuBarMiniMeter()
+                .padding(.vertical, 2)
+
             HStack(spacing: 8) {
                 Button("Open Main Window") {
                     openWindow(id: "main")
@@ -100,6 +103,57 @@ struct MenuBarContent: View {
         case .idle:     .secondary
         case .starting: .yellow
         case .failed:   .red
+        }
+    }
+}
+
+struct MenuBarMiniMeter: View {
+    @Environment(AppModel.self) private var appModel
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 16) {
+            channel(
+                title: "In",
+                peak: appModel.inputPeakDBFS,
+                hold: appModel.inputPeakHoldDBFS,
+                clip: appModel.inputClipActive,
+                clear: appModel.clearInputClipIndicator)
+            channel(
+                title: "Out",
+                peak: appModel.outputPeakDBFS,
+                hold: appModel.outputPeakHoldDBFS,
+                clip: appModel.outputClipActive,
+                clear: appModel.clearOutputClipIndicator)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Menu bar level meter")
+        .onAppear { appModel.menuBarMeterVisible = true }
+        .onDisappear { appModel.menuBarMeterVisible = false }
+    }
+
+    private func channel(
+        title: String,
+        peak: Float,
+        hold: Float,
+        clip: Bool,
+        clear: @escaping () -> Void
+    ) -> some View {
+        VStack(spacing: 2) {
+            LadderMeter(peakDBFS: peak, holdDBFS: hold, clipLatched: clip)
+                .frame(width: 16, height: 70)
+                .accessibilityLabel(title == "In" ? "Input level" : "Output level")
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Button(clip ? "CLIP" : "—") {
+                clear()
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 9, weight: .bold, design: .monospaced))
+            .foregroundStyle(clip ? Color.red : Color.secondary)
+            .help(title == "In"
+                ? "Input clip: lower interface or macOS input gain. Analog clipping cannot be undone."
+                : "Output clip (post-EQ, pre-sink). Enable the safety limiter or lower preamp.")
         }
     }
 }
