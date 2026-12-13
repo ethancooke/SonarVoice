@@ -43,6 +43,11 @@ public protocol AudioEngineProtocol: AnyObject {
     var state: AudioEngineState { get }
     var onStateChange: ((AudioEngineState) -> Void)? { get set }
 
+    /// Writer-side virtual-mic connection. Independent of `state`: the engine
+    /// can be `.running` while this is `.unavailable` or `.writerBusy`.
+    var virtualMicStatus: VirtualMicSinkStatus { get }
+    var onVirtualMicStatusChange: ((VirtualMicSinkStatus) -> Void)? { get set }
+
     /// Spectrum snapshots (preEQ dB bins, postEQ dB bins), ~20 Hz while enabled
     /// and running. Called on a background queue.
     var onSpectrum: (([Float], [Float]) -> Void)? { get set }

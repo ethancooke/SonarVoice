@@ -287,6 +287,8 @@ private final class EditorHarness {
 private final class EditorMockAudioEngine: AudioEngineProtocol {
     var state: AudioEngineState = .idle
     var onStateChange: ((AudioEngineState) -> Void)?
+    var virtualMicStatus: VirtualMicSinkStatus = .idle
+    var onVirtualMicStatusChange: ((VirtualMicSinkStatus) -> Void)?
     var onSpectrum: (([Float], [Float]) -> Void)?
     func setSpectrumEnabled(_ enabled: Bool) {}
     func start() {}

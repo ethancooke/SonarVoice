@@ -16,9 +16,10 @@ struct TroubleshootingView: View {
                 + "is the usual cause: open Privacy Settings → Microphone, toggle SonarVoice off/on, "
                 + "or run `tccutil reset All com.sonarvoice.SonarVoice`, relaunch, and re-grant."),
         Item(symptom: "Engine runs but the virtual mic is silent",
-             advice: "The virtual-mic driver is a separate piece of work. Until it is installed, "
-                + "processed audio is discarded by a no-op sink. Check the Input ladder for signal, "
-                + "and pick Channel 1 on 2-channel interfaces (Scarlett-style) that put the mic on input 1."),
+             advice: "Install the SonarVoice Mic driver and wait for coreaudiod to reload. "
+                + "If the toolbar says the writer is busy, another client holds the lease — quit it, "
+                + "or wait; the app retries on its own. Check the Input ladder for signal, "
+                + "and pick Channel 1 on 2-channel interfaces that put the mic on input 1."),
         Item(symptom: "Input CLIP lights",
              advice: "Lower gain on the audio interface or in System Settings ▸ Sound ▸ Input. "
                 + "SonarVoice cannot undo analog clipping."),

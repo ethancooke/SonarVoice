@@ -11,6 +11,7 @@ import os.log
 final class AppModel {
     var isBypassed: Bool = false
     var engineState: AudioEngineState = .idle
+    var virtualMicStatus: VirtualMicSinkStatus = .idle
     var showingShortcutsHelp: Bool = false
     var showingWelcome: Bool = false
     var showingTroubleshooting: Bool = false
@@ -167,6 +168,12 @@ final class AppModel {
                 self.syncInputSignalPolling(for: newState)
             }
         }
+        self.virtualMicStatus = self.audioEngine.virtualMicStatus
+        self.audioEngine.onVirtualMicStatusChange = { [weak self] status in
+            Task { @MainActor in
+                self?.virtualMicStatus = status
+            }
+        }
         let probeLogging = CommandLine.arguments.contains("--debug-log-spectrum")
         #if DEBUG
         let probeFilePath: String? = {
@@ -245,9 +252,13 @@ final class AppModel {
 
     /// Effective UID used as the binding key (explicit selection, else default).
     var currentInputUID: String? {
-        if let selectedInputUID { return selectedInputUID }
-        return inputDevices.first(where: { $0.id == AudioDeviceUtils.defaultInputDeviceID() })?.uid
-            ?? inputDevices.first?.uid
+        if let selectedInputUID, !AudioDeviceUtils.isVirtualMicUID(selectedInputUID) {
+            return selectedInputUID
+        }
+        let defaultUID = inputDevices.first(where: { $0.id == AudioDeviceUtils.defaultInputDeviceID() })?.uid
+        return AudioDeviceUtils.preferredPhysicalInput(
+            devices: inputDevices,
+            systemDefaultUID: defaultUID)?.uid
     }
 
     func recallBindingForCurrentDevice() {
@@ -516,6 +527,9 @@ final class AppModel {
         let devices = AudioDeviceUtils.allInputDevices()
         if inputDevices != devices {
             inputDevices = devices
+        }
+        if let uid = selectedInputUID, AudioDeviceUtils.isVirtualMicUID(uid) {
+            selectedInputUID = nil
         }
     }
 

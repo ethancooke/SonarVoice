@@ -283,6 +283,95 @@ final class ArchitectureInvariantTests: XCTestCase {
         XCTAssertTrue(source.contains("NullVirtualMicSink"))
     }
 
+    func testVirtualMicExcludedByUIDNotOnlyName() throws {
+        let utils = stripComments(from: try readRepoFile("Sources/SonarVoice/Audio/AudioDeviceUtils.swift"))
+        XCTAssertTrue(utils.contains("virtualMicUID = \"com.sonarvoice.VirtualMic\""))
+        XCTAssertTrue(utils.contains("isVirtualMicUID"))
+        XCTAssertTrue(utils.contains("preferredPhysicalInput"))
+        XCTAssertTrue(utils.contains("!isVirtualMicUID(uid)"))
+        let engine = stripComments(from: try readRepoFile("Sources/SonarVoice/Audio/AudioEngine.swift"))
+        XCTAssertTrue(engine.contains("isVirtualMicUID"))
+        let shared = try readRepoFile("Shared/Sources/SonarVoiceShared/VirtualMicSink.swift")
+        XCTAssertTrue(shared.contains("public static let deviceUID = \"com.sonarvoice.VirtualMic\""))
+    }
+
+    func testIOBlockDoesNotConstructSharedMemorySink() throws {
+        let source = stripComments(from: try readRepoFile("Sources/SonarVoice/Audio/AudioEngine.swift"))
+        guard let startRange = source.range(of: "private static func makeIOBlock("),
+              let endRange = source.range(of: "private static func publishOutputPeak(", range: startRange.upperBound..<source.endIndex) else {
+            XCTFail("AudioEngine.swift must define makeIOBlock.")
+            return
+        }
+        let renderBlockBody = String(source[startRange.lowerBound..<endRange.lowerBound])
+        XCTAssertFalse(renderBlockBody.contains("SharedMemoryVirtualMicSink"))
+        XCTAssertFalse(renderBlockBody.contains("MachRingClient"))
+        XCTAssertFalse(renderBlockBody.contains("try "))
+        XCTAssertTrue(renderBlockBody.contains("writeMono"))
+        XCTAssertTrue(source.contains("connectVirtualMicOnQueue"))
+        XCTAssertTrue(source.contains("VirtualMicSinkConnector"))
+        XCTAssertTrue(source.contains("scheduleSinkReconnect"))
+        XCTAssertTrue(source.contains("controlQueue.asyncAfter"))
+    }
+
+    func testVirtualMicSlotWritePathStaysLockFree() throws {
+        let source = stripComments(from: try readRepoFile("Sources/SonarVoice/Audio/VirtualMicSinkConnector.swift"))
+        guard let startRange = source.range(of: "func writeMono(frames:"),
+              let endRange = source.range(of: "final class VirtualMicSinkConnector", range: startRange.upperBound..<source.endIndex) else {
+            XCTFail("VirtualMicSinkSlot.writeMono must exist in VirtualMicSinkConnector.swift")
+            return
+        }
+        let writeBody = String(source[startRange.lowerBound..<endRange.lowerBound])
+        let forbidden = [
+            "NSLock", "OSAllocatedUnfairLock", "os_unfair_lock", "pthread_mutex",
+            "DispatchQueue", "DispatchSemaphore", "Task {", "Logger(", "logger.",
+            "SharedMemoryVirtualMicSink()", "MachRingClient.connect",
+        ]
+        for token in forbidden {
+            XCTAssertFalse(writeBody.contains(token), "writeMono must not reference '\(token)'")
+        }
+        XCTAssertTrue(source.contains("try SharedMemoryVirtualMicSink()"))
+        XCTAssertTrue(source.contains("as? MachRingClientError"))
+        XCTAssertTrue(source.contains("case .writerBusy:"))
+    }
+
+    func testCaptureRateIsConstrainedToVirtualMicRates() throws {
+        let engine = stripComments(from: try readRepoFile("Sources/SonarVoice/Audio/AudioEngine.swift"))
+        XCTAssertTrue(engine.contains("requestNominalSampleRate"))
+        XCTAssertTrue(engine.contains("isVirtualMicCompatibleSampleRate"))
+        XCTAssertTrue(engine.contains("wantVirtualMicWriter"))
+        let slot = stripComments(from: try readRepoFile("Sources/SonarVoice/Audio/VirtualMicSinkConnector.swift"))
+        XCTAssertTrue(slot.contains("hz == 44_100 || hz == 48_000"))
+        let utils = try readRepoFile("Sources/SonarVoice/Audio/AudioDeviceUtils.swift")
+        XCTAssertTrue(utils.contains("virtualMicSampleRates: [UInt32] = [48_000, 44_100]"))
+        let shared = try readRepoFile("Shared/Sources/SonarVoiceShared/VirtualMicSink.swift")
+        XCTAssertTrue(shared.contains("public static let supportedSampleRates: [UInt32] = [44_100, 48_000]"))
+    }
+
+    func testAppDependsOnSharedPackage() throws {
+        let projectYML = try readRepoFile("project.yml")
+        XCTAssertTrue(projectYML.contains("SonarVoiceShared"))
+        XCTAssertTrue(projectYML.contains("path: Shared") || projectYML.contains("path: ./Shared"))
+        let pbxproj = try readRepoFile("SonarVoice.xcodeproj/project.pbxproj")
+        XCTAssertTrue(pbxproj.contains("SonarVoiceShared"))
+        XCTAssertEqual(pbxproj.components(separatedBy: "productName = SonarVoiceShared;").count - 1, 1)
+        XCTAssertTrue(pbxproj.contains("TEST_HOST"))
+        XCTAssertTrue(pbxproj.contains("BUNDLE_LOADER"))
+        guard let testsRange = projectYML.range(of: "\n  SonarVoiceTests:") else {
+            return XCTFail("project.yml is missing SonarVoiceTests")
+        }
+        let appSection = String(projectYML[..<testsRange.lowerBound])
+        let testSection = String(projectYML[testsRange.lowerBound...])
+        XCTAssertTrue(appSection.contains("package: SonarVoiceShared"))
+        XCTAssertTrue(appSection.contains("product: SonarVoiceShared"))
+        XCTAssertFalse(testSection.contains("package:"))
+        XCTAssertTrue(testSection.contains("TEST_HOST:"))
+        XCTAssertTrue(testSection.contains("BUNDLE_LOADER:"))
+        let connector = try readRepoFile("Sources/SonarVoice/Audio/VirtualMicSinkConnector.swift")
+        XCTAssertTrue(connector.contains("SharedMemoryMap(name:"))
+        XCTAssertTrue(connector.contains("SharedMemoryVirtualMicSource(map:"))
+        XCTAssertTrue(pbxproj.contains("XCLocalSwiftPackageReference") || pbxproj.contains("relativePath = Shared"))
+    }
+
     func testGraphEditorInteractiveModifiersPrecedePosition() throws {
         let code = stripComments(from: try readRepoFile("Sources/SonarVoice/UI/FrequencyResponseEditor.swift"))
         XCTAssertTrue(code.contains("coordinateSpace(.named("))

@@ -143,11 +143,15 @@ struct EngineToolbarControls: View {
         case .starting: "Starting…"
         case .failed:   "Failed"
         case .running:
-            switch appModel.inputSignalStatus {
-            case .unknown, .receiving: "Running"
-            case .quiet:               "Running · quiet"
-            case .neverReceived:       "No audio"
-            case .stalled:             "Not processing"
+            if !appModel.virtualMicStatus.isConnected {
+                "Running · no virtual mic"
+            } else {
+                switch appModel.inputSignalStatus {
+                case .unknown, .receiving: "Running"
+                case .quiet:               "Running · quiet"
+                case .neverReceived:       "No audio"
+                case .stalled:             "Not processing"
+                }
             }
         }
     }
@@ -161,15 +165,19 @@ struct EngineToolbarControls: View {
         case .failed(let reason):
             reason
         case .running:
-            switch appModel.inputSignalStatus {
-            case .unknown, .receiving:
-                "Capturing the selected microphone and sending EQ'd audio to SonarVoice Mic (when the driver is installed)."
-            case .quiet:
-                "Engine is running; the microphone is currently silent."
-            case .neverReceived:
-                "Engine started, but no audio has arrived yet (muted mic, or Microphone permission denied)."
-            case .stalled:
-                "Engine stopped processing audio. Reset the audio engine to recover."
+            if let micIssue = appModel.virtualMicStatus.userFacingIssue {
+                micIssue
+            } else {
+                switch appModel.inputSignalStatus {
+                case .unknown, .receiving:
+                    "Capturing the selected microphone and sending EQ'd audio to SonarVoice Mic."
+                case .quiet:
+                    "Engine is running; the microphone is currently silent."
+                case .neverReceived:
+                    "Engine started, but no audio has arrived yet (muted mic, or Microphone permission denied)."
+                case .stalled:
+                    "Engine stopped processing audio. Reset the audio engine to recover."
+                }
             }
         }
     }
@@ -178,7 +186,12 @@ struct EngineToolbarControls: View {
         switch appModel.engineState {
         case .idle:     .gray
         case .starting: .yellow
-        case .running:  appModel.inputSignalStatus.isRunningWarning ? .yellow : .green
+        case .running:
+            if !appModel.virtualMicStatus.isConnected || appModel.inputSignalStatus.isRunningWarning {
+                .yellow
+            } else {
+                .green
+            }
         case .failed:   .red
         }
     }
@@ -234,9 +247,19 @@ struct EngineStatusBanner: View {
                 }
             }
         case .running:
-            if appModel.inputSignalStatus.isRunningWarning {
-                banner(tint: .orange) {
-                    InputSignalHint()
+            Group {
+                if let micIssue = appModel.virtualMicStatus.userFacingIssue {
+                    banner(tint: .orange) {
+                        Text(micIssue)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if appModel.inputSignalStatus.isRunningWarning {
+                    banner(tint: .orange) {
+                        InputSignalHint()
+                    }
                 }
             }
         case .idle:
