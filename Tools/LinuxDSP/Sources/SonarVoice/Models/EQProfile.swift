@@ -1,0 +1,1 @@
+../../../../../Sources/SonarVoice/Models/EQProfile.swift

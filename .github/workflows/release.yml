@@ -1,0 +1,121 @@
+name: Release
+
+# Tag a release: git tag v0.1.0 && git push origin v0.1.0
+# Creates a DRAFT GitHub release with the zip + checksum attached — review the
+# notes (start from Documentation/RELEASE_NOTES_TEMPLATE.md) and publish.
+#
+# Signing/notarization run only when the repo secrets are configured:
+#   MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD   (Developer ID Application cert)
+#   NOTARY_APPLE_ID, NOTARY_TEAM_ID, NOTARY_PASSWORD (app-specific password)
+# Without them the artifact is ad-hoc signed (testing only; Gatekeeper will
+# block it on other machines).
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Avoid overlapping release builds on the same tag/ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos:
+    # Only runs once signing is configured (repo variable SIGNING_ENABLED=true
+    # plus the cert/notary secrets). Until then a pushed tag does NOT kick off an
+    # unsigned CI build that could clobber a manually published, notarized release.
+    if: ${{ vars.SIGNING_ENABLED == 'true' }}
+    runs-on: macos-26   # Apple Silicon runner (arm64)
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: Import signing certificate
+        if: ${{ vars.SIGNING_ENABLED == 'true' }}
+        env:
+          CERT_B64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          CERT_PWD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN=build.keychain
+          security create-keychain -p ci "$KEYCHAIN"
+          security default-keychain -s "$KEYCHAIN"
+          security unlock-keychain -p ci "$KEYCHAIN"
+          echo "$CERT_B64" | base64 --decode > cert.p12
+          security import cert.p12 -k "$KEYCHAIN" -P "$CERT_PWD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$KEYCHAIN"
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F'"' '/Developer ID Application/ {print $2; exit}')
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          rm cert.p12
+
+      - name: Build release artifact
+        timeout-minutes: 20
+        env:
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          set -o pipefail
+          bash Scripts/release.sh
+
+      - name: Prepare draft release notes
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          NOTES_SRC="Documentation/RELEASE_NOTES_${TAG}.md"
+          NOTES_OUT="build/release/release-notes.md"
+          DMG_SHA=$(awk '{print $1}' build/release/SonarVoice-*.dmg.sha256)
+          ZIP_SHA=$(awk '{print $1}' build/release/SonarVoice-*.zip.sha256)
+          DMG_NAME=$(basename build/release/SonarVoice-*.dmg)
+          ZIP_NAME=$(basename build/release/SonarVoice-*.zip)
+
+          if [[ -f "$NOTES_SRC" ]]; then
+            cp "$NOTES_SRC" "$NOTES_OUT"
+            # Fill checksum placeholders if the notes doc hasn't been stamped yet.
+            DMG_SHA="$DMG_SHA" ZIP_SHA="$ZIP_SHA" DMG_NAME="$DMG_NAME" ZIP_NAME="$ZIP_NAME" \
+              /usr/bin/perl -i -pe '
+                s/^(- `\Q$ENV{DMG_NAME}\E`.*?: ).*/$1`$ENV{DMG_SHA}`/;
+                s/^(- `\Q$ENV{ZIP_NAME}\E`.*?: ).*/$1`$ENV{ZIP_SHA}`/;
+              ' "$NOTES_OUT"
+          else
+            cat > "$NOTES_OUT" <<EOF
+          # SonarVoice ${TAG}
+
+          Draft — fill in from Documentation/RELEASE_NOTES_TEMPLATE.md before publishing.
+
+          ## Requirements
+
+          - macOS 14.2 or later, Apple Silicon (M1 or newer). No Intel support.
+          - Microphone permission (requested on first engine start).
+
+          ## Install
+
+          Open \`${DMG_NAME}\` and drag SonarVoice to Applications. Signed and
+          notarized — opens with a single confirmation, no Gatekeeper workaround. A
+          \`.zip\` is also attached as an alternative.
+
+          ## Checksums
+
+          - \`${DMG_NAME}\` — \`shasum -a 256\`: \`${DMG_SHA}\`
+          - \`${ZIP_NAME}\` — \`shasum -a 256\`: \`${ZIP_SHA}\`
+          EOF
+          fi
+
+      - name: Create draft release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          name: SonarVoice ${{ github.ref_name }}
+          draft: true
+          body_path: build/release/release-notes.md
+          files: |
+            build/release/SonarVoice-*.dmg
+            build/release/SonarVoice-*.dmg.sha256
+            build/release/SonarVoice-*.zip
+            build/release/SonarVoice-*.zip.sha256
