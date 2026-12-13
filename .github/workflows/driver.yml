@@ -95,6 +95,11 @@ jobs:
           }
           WRAPPER=$(dirname "$(dirname "$(dirname "${BIN}")")")
           echo "Wrapper: ${WRAPPER}"
-          test -f "${WRAPPER}/Contents/Info.plist"
-          plutil -extract CFBundleExecutable raw "${WRAPPER}/Contents/Info.plist"
-          plutil -extract CFPlugInFactories xml1 -o - "${WRAPPER}/Contents/Info.plist"
+          PLIST="${WRAPPER}/Contents/Info.plist"
+          test -f "${PLIST}"
+          echo "---- Info.plist ----"
+          plutil -p "${PLIST}"
+          EXEC=$(plutil -extract CFBundleExecutable raw "${PLIST}")
+          [[ "${EXEC}" == "SonarVoice" ]]
+          plutil -extract CFPlugInFactories xml1 -o - "${PLIST}" | grep -q SonarVoiceDriverCreate
+          plutil -extract CFPlugInTypes xml1 -o - "${PLIST}" | grep -q 443ABAB8-E7B3-491A-B985-BEB9187030DB

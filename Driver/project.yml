@@ -46,8 +46,6 @@ targets:
     dependencies:
       - package: SonarVoiceShared
         product: SonarVoiceShared
-    info:
-      path: Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sonarvoice.driver
@@ -55,8 +53,12 @@ targets:
         EXECUTABLE_NAME: SonarVoice
         WRAPPER_EXTENSION: driver
         MACH_O_TYPE: mh_bundle
+        # Keep Driver/Info.plist as-is. An XcodeGen `info:` block regenerates it
+        # and drops CFPlugInFactories / CFPlugInTypes, so coreaudiod cannot load.
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Info.plist
+        INFOPLIST_PREPROCESS: NO
+        INFOPLIST_EXPAND_BUILD_SETTINGS: YES
         COMBINE_HIDPI_IMAGES: YES
         DEFINES_MODULE: NO
         SKIP_INSTALL: NO
