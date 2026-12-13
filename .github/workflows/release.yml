@@ -15,10 +15,11 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
-# Avoid overlapping release builds on the same tag/ref.
+# Avoid overlapping release builds on the same tag/ref. Never cancel an
+# in-flight notarization if the same tag is re-pushed.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: write

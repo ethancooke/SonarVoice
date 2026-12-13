@@ -1,35 +1,63 @@
 name: Driver
 
+# Linux lint always. Shared `swift test` and the HAL bundle are Darwin-only
+# (Mach, Security, CoreFoundation) so they stay on macOS, gated by `ci:macos`
+# on pull_request. Always run those macOS jobs on push to main.
 on:
   push:
     branches: [main]
     paths:
       - "Driver/**"
       - "Shared/**"
-      - "Scripts/**"
+      - "Scripts/build-driver-pkg.sh"
+      - "Scripts/install-driver.sh"
+      - "Scripts/uninstall-driver.sh"
+      - "Scripts/pkg/**"
       - ".github/workflows/driver.yml"
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     branches: [main]
     paths:
       - "Driver/**"
       - "Shared/**"
-      - "Scripts/**"
+      - "Scripts/build-driver-pkg.sh"
+      - "Scripts/install-driver.sh"
+      - "Scripts/uninstall-driver.sh"
+      - "Scripts/pkg/**"
       - ".github/workflows/driver.yml"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  linux-lint:
+    if: github.event_name != 'labeled' || github.event.label.name == 'ci:macos'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install SwiftLint
+        run: |
+          set -euo pipefail
+          curl -sL https://github.com/realm/SwiftLint/releases/download/0.65.1/swiftlint_linux_amd64.zip -o /tmp/swiftlint.zip
+          unzip -o /tmp/swiftlint.zip -d /tmp/swiftlint
+          sudo install -m 0755 "$(find /tmp/swiftlint -type f -name swiftlint-static | head -1)" /usr/local/bin/swiftlint
+          swiftlint version
+      - name: SwiftLint Shared/ (errors fail; warnings advisory)
+        run: swiftlint lint --reporter github-actions-logging Shared
+
   shared-tests:
     name: Shared ring tests (swift test)
+    needs: linux-lint
+    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'ci:macos')
     runs-on: macos-26
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Select Xcode
         run: |
@@ -38,20 +66,40 @@ jobs:
           swift --version
           uname -m
 
+      - name: Cache SwiftPM (Shared)
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            Shared/.build
+          key: macos-26-shared-${{ hashFiles('Shared/Package.swift') }}
+          restore-keys: |
+            macos-26-shared-
+
       - name: swift test --package-path Shared
         run: swift test --package-path Shared
 
   driver-bundle:
     name: Build SonarVoice.driver (arm64, macOS 14.2)
+    needs: linux-lint
+    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'ci:macos')
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Select Xcode
         run: |
           sudo xcode-select -s /Applications/Xcode.app
           xcodebuild -version
+
+      - name: Cache DerivedData (driver)
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: Driver/DerivedData
+          key: macos-26-driver-${{ hashFiles('Driver/project.yml', 'Driver/Sources/**', 'Shared/**') }}
+          restore-keys: |
+            macos-26-driver-
 
       - name: Install XcodeGen
         run: brew install xcodegen
