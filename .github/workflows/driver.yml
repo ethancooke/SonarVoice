@@ -27,7 +27,7 @@ jobs:
   shared-tests:
     name: Shared ring tests (swift test)
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -44,7 +44,7 @@ jobs:
   driver-bundle:
     name: Build SonarVoice.driver (arm64, macOS 14.2)
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
