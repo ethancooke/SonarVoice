@@ -38,4 +38,16 @@ final class AudioDeviceUtilsTests: XCTestCase {
                 devices: [],
                 systemDefaultUID: "BuiltInMicrophoneDevice"))
     }
+
+    func testVirtualMicCompatibleSampleRates() {
+        XCTAssertEqual(AudioDeviceUtils.virtualMicSampleRates, [48_000, 44_100])
+        XCTAssertTrue(AudioDeviceUtils.isVirtualMicCompatibleSampleRate(48_000))
+        XCTAssertTrue(AudioDeviceUtils.isVirtualMicCompatibleSampleRate(44_100))
+        XCTAssertFalse(AudioDeviceUtils.isVirtualMicCompatibleSampleRate(96_000))
+        XCTAssertFalse(AudioDeviceUtils.isVirtualMicCompatibleSampleRate(Double.nan))
+        XCTAssertEqual(AudioDeviceUtils.virtualMicCompatibleSampleRate(current: 44_100), 44_100)
+        XCTAssertEqual(AudioDeviceUtils.virtualMicCompatibleSampleRate(current: 48_000), 48_000)
+        XCTAssertEqual(AudioDeviceUtils.virtualMicCompatibleSampleRate(current: 96_000), 48_000)
+        XCTAssertEqual(AudioDeviceUtils.virtualMicCompatibleSampleRate(current: Double.nan), 48_000)
+    }
 }

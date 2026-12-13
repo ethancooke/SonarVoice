@@ -25,7 +25,12 @@ final class VirtualMicSinkSlot: SonarVoice.VirtualMicSink {
     }
 
     /// Realtime-safe: atomic load, then a method call on a live object.
+    /// Drops buffers whose sample rate is not 44.1 / 48 kHz so a 96 kHz capture
+    /// cannot be published into a ring the driver still thinks is 48 kHz.
     func writeMono(frames: UnsafePointer<Float32>, count: Int, sampleRate: Double) {
+        guard sampleRate.isFinite else { return }
+        let hz = UInt32(sampleRate.rounded())
+        guard hz == 44_100 || hz == 48_000 else { return }
         let loaded = bits.load(ordering: .acquiring)
         guard loaded != 0, let ptr = UnsafeRawPointer(bitPattern: loaded) else { return }
         let sink = Unmanaged<SharedMemoryVirtualMicSink>.fromOpaque(ptr).takeUnretainedValue()
@@ -68,6 +73,11 @@ final class VirtualMicSinkConnector {
             status = Self.status(for: error)
             logger.error("Virtual mic writer unavailable: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// Control queue only. Leaves the slot empty and surfaces `status`.
+    func reject(_ status: VirtualMicSinkStatus) {
+        self.status = status
     }
 
     /// Control queue only, and only after the IOProc is gone.

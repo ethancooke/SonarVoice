@@ -333,6 +333,19 @@ final class ArchitectureInvariantTests: XCTestCase {
         XCTAssertTrue(source.contains("MachRingClientError.writerBusy"))
     }
 
+    func testCaptureRateIsConstrainedToVirtualMicRates() throws {
+        let engine = stripComments(from: try readRepoFile("Sources/SonarVoice/Audio/AudioEngine.swift"))
+        XCTAssertTrue(engine.contains("requestNominalSampleRate"))
+        XCTAssertTrue(engine.contains("isVirtualMicCompatibleSampleRate"))
+        XCTAssertTrue(engine.contains("wantVirtualMicWriter"))
+        let slot = stripComments(from: try readRepoFile("Sources/SonarVoice/Audio/VirtualMicSinkConnector.swift"))
+        XCTAssertTrue(slot.contains("hz == 44_100 || hz == 48_000"))
+        let utils = try readRepoFile("Sources/SonarVoice/Audio/AudioDeviceUtils.swift")
+        XCTAssertTrue(utils.contains("virtualMicSampleRates: [UInt32] = [48_000, 44_100]"))
+        let shared = try readRepoFile("Shared/Sources/SonarVoiceShared/VirtualMicSink.swift")
+        XCTAssertTrue(shared.contains("public static let supportedSampleRates: [UInt32] = [44_100, 48_000]"))
+    }
+
     func testAppDependsOnSharedPackage() throws {
         let projectYML = try readRepoFile("project.yml")
         XCTAssertTrue(projectYML.contains("SonarVoiceShared"))

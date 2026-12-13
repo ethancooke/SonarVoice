@@ -48,7 +48,7 @@ public enum VirtualMicSinkStatus: Equatable, Sendable {
         case .writerBusy:
             "SonarVoice Mic is in use by another client. EQ is still running; reconnecting…"
         case .unavailable(let reason):
-            "Can't send audio to SonarVoice Mic (\(reason)). EQ is still running; retrying…"
+            "Can't send audio to SonarVoice Mic (\(reason)). EQ is still running."
         }
     }
 }

@@ -100,4 +100,34 @@ final class VirtualMicSinkTests: XCTestCase {
         var out: Float32 = 9
         XCTAssertEqual(source.ring.readMono(&out, frameCount: 1), 0)
     }
+
+    func testUnsupportedSampleRateDoesNotEnterRing() throws {
+        let map = try XCTUnwrap(self.map)
+        let connector = VirtualMicSinkConnector {
+            SharedMemoryVirtualMicSink(map: map)
+        }
+        connector.connect()
+        XCTAssertEqual(connector.status, .connected)
+
+        var frame: Float32 = 0.75
+        connector.slot.writeMono(frames: &frame, count: 1, sampleRate: 96_000)
+
+        let source = SharedMemoryVirtualMicSource(map: map)
+        XCTAssertEqual(source.publishedSampleRateHz, 48_000)
+        var out: Float32 = 5
+        XCTAssertEqual(source.ring.readMono(&out, frameCount: 1), 0)
+        XCTAssertEqual(out, 0)
+    }
+
+    func testRejectSurfacesStatusWithoutPublishing() {
+        let connector = VirtualMicSinkConnector {
+            throw MachRingClientError.lookupOrMapFailed(1)
+        }
+        connector.reject(.unavailable("input is 96000 Hz; SonarVoice Mic only supports 44.1 / 48 kHz"))
+        guard case .unavailable(let reason) = connector.status else {
+            return XCTFail("expected unavailable, got \(connector.status)")
+        }
+        XCTAssertTrue(reason.contains("96000"))
+        XCTAssertFalse(connector.status.isConnected)
+    }
 }

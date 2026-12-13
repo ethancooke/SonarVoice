@@ -26,6 +26,21 @@ public enum AudioDeviceUtils {
         uid == virtualMicUID
     }
 
+    /// Rates the HAL virtual mic advertises (`VirtualMicContract.supportedSampleRates`).
+    public static let virtualMicSampleRates: [UInt32] = [48_000, 44_100]
+
+    public static func isVirtualMicCompatibleSampleRate(_ rate: Double) -> Bool {
+        guard rate.isFinite else { return false }
+        let hz = UInt32(rate.rounded())
+        return hz == 44_100 || hz == 48_000
+    }
+
+    /// Keep 44.1 if the device is already there; otherwise ask for 48 kHz.
+    public static func virtualMicCompatibleSampleRate(current: Double) -> Double {
+        guard current.isFinite, UInt32(current.rounded()) == 44_100 else { return 48_000 }
+        return 44_100
+    }
+
     /// Prefers `systemDefaultUID` when it is a physical device in `devices`;
     /// otherwise the first physical device. Virtual-mic UIDs are never returned.
     public static func preferredPhysicalInput(
@@ -117,8 +132,22 @@ public enum AudioDeviceUtils {
         var rate: Double = 0
         var size = UInt32(MemoryLayout<Double>.size)
         let status = AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &rate)
-        guard status == noErr, rate > 0 else { return nil }
+        guard status == noErr, rate.isFinite, rate > 0 else { return nil }
         return rate
+    }
+
+    /// Asks the device for `rate`, then returns whatever nominal rate the HAL actually has.
+    @discardableResult
+    public static func requestNominalSampleRate(_ rate: Double, on deviceID: AudioDeviceID) -> Double? {
+        guard rate.isFinite, rate > 0 else { return nominalSampleRate(deviceID) }
+        var addr = address(kAudioDevicePropertyNominalSampleRate)
+        var value = rate
+        let status = AudioObjectSetPropertyData(
+            deviceID, &addr, 0, nil, UInt32(MemoryLayout<Double>.size), &value)
+        if status != noErr {
+            logger.warning("Could not set nominal sample rate to \(rate) (OSStatus: \(status))")
+        }
+        return nominalSampleRate(deviceID)
     }
 
     public static func inputChannelCount(_ deviceID: AudioDeviceID) -> Int {

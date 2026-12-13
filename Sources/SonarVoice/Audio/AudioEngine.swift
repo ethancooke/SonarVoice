@@ -54,6 +54,8 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     private let virtualMic: VirtualMicSinkConnector
     private let sinkReconnectGeneration = ManagedAtomic<UInt64>(0)
     private static let sinkReconnectDelay: TimeInterval = 2
+    /// False when HAL capture is not 44.1 / 48 kHz — do not publish the writer.
+    private var wantVirtualMicWriter = false
 
     // MARK: - Start watchdog
 
@@ -245,12 +247,22 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
                 throw AudioEngineError.noInputDevice
             }
             let inputName = AudioDeviceUtils.deviceName(inputID) ?? "unknown"
-            let inputRate = AudioDeviceUtils.nominalSampleRate(inputID) ?? 48000
+            let nativeRate = AudioDeviceUtils.nominalSampleRate(inputID) ?? 48_000
+            if !AudioDeviceUtils.isVirtualMicCompatibleSampleRate(nativeRate) {
+                let target = AudioDeviceUtils.virtualMicCompatibleSampleRate(current: nativeRate)
+                deviceLogger.info(
+                    "Requesting \(target) Hz from input (device is \(nativeRate) Hz; virtual mic supports 44.1 / 48 kHz)")
+                _ = AudioDeviceUtils.requestNominalSampleRate(target, on: inputID)
+            }
+            var inputRate = AudioDeviceUtils.nominalSampleRate(inputID) ?? nativeRate
             deviceLogger.info("Input device: \(inputName, privacy: .public) (uid: \(inputUID, privacy: .public), \(inputRate) Hz)")
 
             setBufferFrameSize(512, on: inputID)
             guard let inputFormat = AudioDeviceUtils.requestInputFloat32(inputID, sampleRate: inputRate) else {
                 throw AudioEngineError.unsupportedFormat
+            }
+            if inputFormat.mSampleRate.isFinite, inputFormat.mSampleRate > 0 {
+                inputRate = inputFormat.mSampleRate
             }
             deviceLogger.info("""
                 Input format: \(inputFormat.mSampleRate) Hz, \
@@ -286,7 +298,13 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
             ioProcID = procID
             AudioDeviceUtils.restrictIOProcToInputStreams(deviceID: inputID, procID: procID)
             eq.setIOConsumerActive(true)
-            connectVirtualMicOnQueue()
+            wantVirtualMicWriter = AudioDeviceUtils.isVirtualMicCompatibleSampleRate(inputRate)
+            if wantVirtualMicWriter {
+                connectVirtualMicOnQueue()
+            } else {
+                virtualMic.reject(.unavailable(
+                    "input is \(Int(inputRate.rounded())) Hz; SonarVoice Mic only supports 44.1 / 48 kHz"))
+            }
             try check(AudioDeviceStart(inputID, procID), "AudioDeviceStart")
 
             currentInputDeviceID = inputID
@@ -339,6 +357,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
         ioProcID = nil
         currentInputDeviceID = kAudioObjectUnknown
         cancelSinkReconnect()
+        wantVirtualMicWriter = false
         virtualMic.disconnect()
         analyzer.stop()
         renderContext.fadeOut.store(false, ordering: .relaxed)
@@ -598,6 +617,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     // MARK: - Virtual mic writer (controlQueue)
 
     private func connectVirtualMicOnQueue() {
+        guard wantVirtualMicWriter else { return }
         virtualMic.connect()
         if !virtualMic.status.isConnected {
             scheduleSinkReconnect()
@@ -608,7 +628,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
         let generation = sinkReconnectGeneration.wrappingIncrementThenLoad(ordering: .relaxed)
         controlQueue.asyncAfter(deadline: .now() + Self.sinkReconnectDelay) { [weak self] in
             guard let self else { return }
-            guard self.wantsRunning else { return }
+            guard self.wantsRunning, self.wantVirtualMicWriter else { return }
             guard self.sinkReconnectGeneration.load(ordering: .relaxed) == generation else { return }
             self.virtualMic.connect()
             if !self.virtualMic.status.isConnected {
