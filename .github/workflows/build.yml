@@ -1,39 +1,52 @@
 name: Build
 
+# Linux jobs run on every matching PR push. macOS jobs run on push to
+# main/develop, and on pull_request only when the PR has the `ci:macos` label.
+# A skipped macOS job is skipped (neutral), not failed — merge automation must
+# not treat skipped as "macOS passed". On SV-REVIEW: CLEAN, add `ci:macos` and
+# wait for build-macos conclusion=success at the CLEAN sha.
 on:
   push:
-    branches: [ main, develop ]
-    paths-ignore:
-      - "Driver/**"
-      - "Shared/**"
-      - "Documentation/**"
-      - "docs/**"
-      - "**/*.md"
+    branches: [main, develop]
+    paths:
+      - "Sources/**"
+      - "Assets/**"
+      - "project.yml"
+      - "SonarVoice.xcodeproj/**"
+      - ".swiftlint.yml"
+      - ".github/workflows/build.yml"
+      - "Scripts/linux-dsp-test.sh"
+      - "Scripts/precheck.sh"
+      - "Tools/LinuxDSP/**"
   pull_request:
-    branches: [ main ]
-    paths-ignore:
-      - "Driver/**"
-      - "Shared/**"
-      - "Documentation/**"
-      - "docs/**"
-      - "**/*.md"
+    types: [opened, synchronize, reopened, labeled]
+    branches: [main]
+    paths:
+      - "Sources/**"
+      - "Assets/**"
+      - "project.yml"
+      - "SonarVoice.xcodeproj/**"
+      - ".swiftlint.yml"
+      - ".github/workflows/build.yml"
+      - "Scripts/linux-dsp-test.sh"
+      - "Scripts/precheck.sh"
+      - "Tools/LinuxDSP/**"
 
-# Superseded pushes/PR updates cancel in-flight runs (saves macOS minutes).
+# Per-workflow, per-PR (or per-ref on branch pushes). Cancel superseded PR
+# runs; never cancel a run on main/develop.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Least privilege: CI only needs to read the repo. (The release workflow
-# separately grants contents: write for publishing.)
 permissions:
   contents: read
 
 jobs:
-  # Linux SwiftLint has no SourceKit unless a Swift toolchain is installed, so
-  # custom_rules are skipped here. Regular errors still fail the job; the
-  # ArchitectureInvariantTests on macOS enforce the same contracts.
+  # Skip the whole workflow's jobs when some other label is added, so we do not
+  # re-spend Linux (or macOS, if ci:macos is already present) minutes.
   lint:
-    runs-on: ubuntu-latest
+    if: github.event_name != 'labeled' || github.event.label.name == 'ci:macos'
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,13 +57,42 @@ jobs:
           unzip -o /tmp/swiftlint.zip -d /tmp/swiftlint
           sudo install -m 0755 "$(find /tmp/swiftlint -type f -name swiftlint-static | head -1)" /usr/local/bin/swiftlint
           swiftlint version
+      # No SourceKit on this job (no Swift toolchain). Regex custom_rules still
+      # run; type-aware built-ins that need SourceKit are skipped. Architecture
+      # invariant tests on macOS cover the same contracts.
       - name: SwiftLint (errors fail; warnings advisory)
         run: swiftlint lint --reporter github-actions-logging Sources
 
+  linux-dsp:
+    if: github.event_name != 'labeled' || github.event.label.name == 'ci:macos'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
+        with:
+          swift-version: "6.0.3"
+      - name: Cache SwiftPM (Linux DSP)
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cache/org.swift.swiftpm
+            Tools/LinuxDSP/.build
+          key: ${{ runner.os }}-linuxdsp-${{ hashFiles('Tools/LinuxDSP/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-linuxdsp-
+      - name: Linux DSP tests
+        run: bash Scripts/linux-dsp-test.sh
+
   build-macos:
-    needs: lint
-    runs-on: macos-26   # Apple Silicon runner (arm64)
-    timeout-minutes: 20
+    name: build-macos
+    needs: [lint, linux-dsp]
+    # Skipped (not failed) when the PR lacks ci:macos. Push to main/develop
+    # always runs. Adding an unrelated label does not re-run macOS: lint's
+    # `if` skips, and this job is skipped as a dependency.
+    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'ci:macos')
+    runs-on: macos-26
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -59,29 +101,34 @@ jobs:
           sudo xcode-select -s /Applications/Xcode.app
           xcodebuild -version
 
-      - name: Build SonarVoice (Debug)
-        run: |
-          set -o pipefail
-          xcodebuild -project SonarVoice.xcodeproj \
-                     -scheme SonarVoice \
-                     -configuration Debug \
-                     -destination 'platform=macOS,arch=arm64' \
-                     CODE_SIGNING_ALLOWED=NO \
-                     clean build
+      - name: Cache SwiftPM and DerivedData
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            DerivedData
+          key: macos-26-app-${{ hashFiles('SonarVoice.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'project.yml') }}
+          restore-keys: |
+            macos-26-app-
 
-      - name: Run Unit Tests
+      # No `clean`: it would throw away the DerivedData cache. Observed recent
+      # successful runs were ~50–65s; 15m is a cold-Xcode buffer.
+      - name: Build and test SonarVoice (Debug)
         run: |
           set -o pipefail
           xcodebuild -project SonarVoice.xcodeproj \
                      -scheme SonarVoice \
                      -configuration Debug \
                      -destination 'platform=macOS,arch=arm64' \
+                     -derivedDataPath DerivedData \
                      CODE_SIGNING_ALLOWED=NO \
                      test
 
       - name: Verify arm64-only binary and macOS 14.2 deployment floor
         run: |
-          APP=$(find ~/Library/Developer/Xcode/DerivedData -path '*Debug/SonarVoice.app/Contents/MacOS/SonarVoice' | head -1)
+          set -euo pipefail
+          APP=$(find DerivedData -path '*Debug/SonarVoice.app/Contents/MacOS/SonarVoice' | head -1)
+          test -n "$APP"
           file "$APP"
           file "$APP" | grep -q 'arm64' || { echo "Binary is not arm64"; exit 1; }
           if file "$APP" | grep -q 'x86_64'; then echo "Binary contains x86_64 slice"; exit 1; fi

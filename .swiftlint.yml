@@ -6,6 +6,9 @@ excluded:
   - build
   - SonarVoice.xcodeproj
   - Assets
+  # HAL plug-in: required C factory name (SonarVoiceDriverCreate) and a dense
+  # IOProc. App/Shared Swift style rules do not apply here.
+  - Driver
 
 # DSP code legitimately uses RBJ Audio EQ Cookbook notation (b0, a1, q, w0, A…)
 # and short math locals. Single-character identifiers are idiomatic here.

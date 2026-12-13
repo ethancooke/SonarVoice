@@ -46,6 +46,12 @@ xcodebuild -project SonarVoice.xcodeproj -scheme SonarVoice \
   -destination 'platform=macOS,arch=arm64' test
 ```
 
+## Pre-push checks
+
+Run `Scripts/precheck.sh` before pushing. On Linux it runs SwiftLint (`Sources/`, `Shared/`), the Apple-free DSP package (`Tools/LinuxDSP` / `swift test`), and actionlint on `.github/workflows`. Shared ring tests and the HAL driver need macOS.
+
+GitHub Actions runs those Linux checks on every PR push. macOS jobs run on `main` and on pull requests labeled `ci:macos` (types: opened, synchronize, reopened, labeled). A later push to a labeled PR reruns macOS CI.
+
 ## License
 
 Apache 2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE), and [PRIVACY.md](PRIVACY.md).
