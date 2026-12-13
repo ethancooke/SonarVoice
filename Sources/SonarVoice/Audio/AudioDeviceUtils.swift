@@ -238,7 +238,7 @@ public enum AudioDeviceUtils {
 
         let usage = raw.assumingMemoryBound(to: AudioHardwareIOProcStreamUsage.self)
         usage.pointee.mIOProc = unsafeBitCast(procID, to: UnsafeMutableRawPointer.self)
-        usage.pointee.mNumberIOProcs = UInt32(streamCount)
+        usage.pointee.mNumberStreams = UInt32(streamCount)
         if let onOffset = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn) {
             let onPtr = raw.advanced(by: onOffset).assumingMemoryBound(to: UInt32.self)
             for index in 0..<streamCount {
