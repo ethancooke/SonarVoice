@@ -1,0 +1,572 @@
+import SwiftUI
+import Observation
+import CoreAudio
+import os.log
+
+/// Central observable application state.
+/// Keeps the audio engine at arm's length from SwiftUI while exposing
+/// the minimal surface the UI needs.
+@MainActor
+@Observable
+final class AppModel {
+    var isBypassed: Bool = false
+    var engineState: AudioEngineState = .idle
+    var showingShortcutsHelp: Bool = false
+    var showingWelcome: Bool = false
+    var showingTroubleshooting: Bool = false
+
+    private static let welcomeSeenKey = "hasSeenWelcome"
+
+    func markWelcomeSeen() {
+        UserDefaults.standard.set(true, forKey: Self.welcomeSeenKey)
+    }
+    var isProcessing: Bool { engineState == .running }
+
+    var currentProfile: EQProfile = .flat
+    var showingB: Bool = false
+    private var aProfileID: UUID?
+    private var bProfileID: UUID?
+
+    var preampDB: Double = 0.0 {
+        didSet {
+            guard oldValue != preampDB else { return }
+            audioEngine.setPreamp(preampDB)
+        }
+    }
+    var outputGainDB: Double = 0.0 {
+        didSet {
+            guard oldValue != outputGainDB else { return }
+            audioEngine.setOutputGain(outputGainDB)
+        }
+    }
+
+    var limiterEnabled: Bool = true {
+        didSet {
+            guard oldValue != limiterEnabled else { return }
+            audioEngine.setLimiterEnabled(limiterEnabled)
+            UserDefaults.standard.set(limiterEnabled, forKey: Self.limiterEnabledKey)
+        }
+    }
+
+    private static let limiterEnabledKey = "limiterEnabled"
+
+    // MARK: - Dual meters (input pre-EQ, output post-EQ/pre-sink)
+
+    var inputPeakDBFS: Float = -120
+    var inputPeakHoldDBFS: Float = -120
+    var inputClipActive: Bool = false
+    var outputPeakDBFS: Float = -120
+    var outputPeakHoldDBFS: Float = -120
+    var outputClipActive: Bool = false
+    var metersVisible: Bool = false {
+        didSet {
+            guard oldValue != metersVisible else { return }
+            syncOutputLevelPolling(for: engineState)
+        }
+    }
+
+    static let outputMeterFloorDBFS: Float = -60
+    private static let clipHoldSeconds: TimeInterval = 2.0
+    private static let peakHoldDecayDB: Float = 0.75
+
+    @ObservationIgnored private var outputLevelTimer: Timer?
+    @ObservationIgnored private var inputClipHoldUntil: Date?
+    @ObservationIgnored private var outputClipHoldUntil: Date?
+
+    private(set) var inputSignalStatus: InputSignalStatus = .unknown
+    private static let inputSignalPollInterval: TimeInterval = 0.5
+    @ObservationIgnored private var inputSignalTimer: Timer?
+    @ObservationIgnored private var inputSignalMonitor = InputSignalMonitor(now: Date())
+
+    // MARK: - Input device + channel
+
+    var inputDevices: [AudioInputDevice] = []
+    var selectedInputUID: String? {
+        didSet {
+            guard oldValue != selectedInputUID else { return }
+            audioEngine.selectInputDevice(uid: selectedInputUID)
+            recallBindingForCurrentDevice()
+        }
+    }
+    @ObservationIgnored private var suppressBindingPersist = false
+
+    var inputChannelMode: InputChannelMode = .channel1 {
+        didSet {
+            guard oldValue != inputChannelMode else { return }
+            audioEngine.setInputChannelMode(inputChannelMode)
+            if !suppressBindingPersist {
+                persistCurrentMicBinding()
+            }
+        }
+    }
+
+    /// When true, auto-recall of the bound profile is skipped until the user
+    /// binds again or turns override off.
+    var manualProfileOverride: Bool = false
+
+    @ObservationIgnored let spectrumFeed = SpectrumFeed()
+
+    private static let visualizationsEnabledKey = "visualizationsEnabled"
+
+    var visualizationsEnabled: Bool = {
+        if UserDefaults.standard.object(forKey: visualizationsEnabledKey) == nil {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: visualizationsEnabledKey)
+    }() {
+        didSet {
+            guard oldValue != visualizationsEnabled else { return }
+            UserDefaults.standard.set(visualizationsEnabled, forKey: Self.visualizationsEnabledKey)
+            updateSpectrumEnabled()
+        }
+    }
+
+    var spectrumViewVisible: Bool = false {
+        didSet { updateSpectrumEnabled() }
+    }
+    var menuBarVisualizerVisible: Bool = false {
+        didSet { updateSpectrumEnabled() }
+    }
+
+    private func updateSpectrumEnabled() {
+        let displayOpen = spectrumViewVisible || menuBarVisualizerVisible
+        let enabled = visualizationsEnabled && displayOpen
+        audioEngine.setSpectrumEnabled(enabled)
+        if !enabled {
+            spectrumFeed.clear()
+        }
+    }
+
+    private(set) var audioEngine: AudioEngineProtocol
+    private(set) var profileManager: ProfileManager
+    @ObservationIgnored private var micBindingStore: MicBindingStore?
+    @ObservationIgnored private var micBindings: [String: MicBinding] = [:]
+
+    @ObservationIgnored private var deviceListListener: AudioObjectPropertyListenerBlock?
+
+    init(audioEngine: AudioEngineProtocol = SonarVoiceAudioEngine(),
+         profileManager: ProfileManager? = nil,
+         micBindingStore: MicBindingStore? = nil) {
+        self.audioEngine = audioEngine
+        self.profileManager = profileManager ?? ProfileManager(store: try? ProfileStore())
+        if UserDefaults.standard.object(forKey: Self.limiterEnabledKey) != nil {
+            self.limiterEnabled = UserDefaults.standard.bool(forKey: Self.limiterEnabledKey)
+        }
+        self.audioEngine.setLimiterEnabled(self.limiterEnabled)
+
+        self.micBindingStore = micBindingStore ?? (try? MicBindingStore())
+        if let store = self.micBindingStore {
+            self.micBindings = store.loadAll()
+        }
+
+        self.audioEngine.onStateChange = { [weak self] newState in
+            Task { @MainActor in
+                guard let self else { return }
+                self.engineState = newState
+                self.syncOutputLevelPolling(for: newState)
+                self.syncInputSignalPolling(for: newState)
+            }
+        }
+        let probeLogging = CommandLine.arguments.contains("--debug-log-spectrum")
+        #if DEBUG
+        let probeFilePath: String? = {
+            guard let i = CommandLine.arguments.firstIndex(of: "--debug-log-spectrum-file"),
+                  CommandLine.arguments.indices.contains(i + 1) else { return nil }
+            return CommandLine.arguments[i + 1]
+        }()
+        #else
+        let probeFilePath: String? = nil
+        #endif
+        let probeLogger = Logger(subsystem: "com.sonarvoice.app", category: "SpectrumProbe")
+        var lastProbe = Date.distantPast
+
+        self.audioEngine.onSpectrum = { [weak self] pre, post in
+            if probeLogging || probeFilePath != nil,
+               Date().timeIntervalSince(lastProbe) > 1.0,
+               let peak = pre.indices.max(by: { pre[$0] < pre[$1] }) {
+                lastProbe = Date()
+                let preDB = String(format: "%.2f", pre[peak])
+                let postDB = String(format: "%.2f", post[peak])
+                if probeLogging {
+                    probeLogger.info("probe bin=\(peak) pre=\(preDB, privacy: .public) post=\(postDB, privacy: .public)")
+                }
+                #if DEBUG
+                if let path = probeFilePath {
+                    let line = "probe bin=\(peak) pre=\(preDB) post=\(postDB)\n"
+                    if let data = line.data(using: .utf8) {
+                        if FileManager.default.fileExists(atPath: path) {
+                            if let handle = FileHandle(forWritingAtPath: path) {
+                                handle.seekToEndOfFile()
+                                handle.write(data)
+                                try? handle.close()
+                            }
+                        } else {
+                            FileManager.default.createFile(atPath: path, contents: data)
+                        }
+                    }
+                }
+                #endif
+            }
+            guard let self else { return }
+            self.spectrumFeed.publish(pre: pre, post: post)
+        }
+        updateSpectrumEnabled()
+        refreshInputDevices()
+
+        deviceListListener = AudioDeviceUtils.addDeviceListChangeListener { [weak self] in
+            Task { @MainActor in
+                self?.refreshInputDevices()
+                self?.recallBindingForCurrentDevice()
+            }
+        }
+
+        if let active = self.profileManager.activeProfile {
+            loadProfile(active, bindToMic: false)
+        }
+        recallBindingForCurrentDevice()
+
+        if let importIndex = CommandLine.arguments.firstIndex(of: "--import-profile"),
+           CommandLine.arguments.indices.contains(importIndex + 1) {
+            let path = CommandLine.arguments[importIndex + 1]
+            _ = try? importProfile(from: URL(fileURLWithPath: path))
+        }
+
+        if CommandLine.arguments.contains("--autostart-engine") {
+            startEngine()
+        }
+
+        if !UserDefaults.standard.bool(forKey: Self.welcomeSeenKey),
+           !CommandLine.arguments.contains("--autostart-engine") {
+            showingWelcome = true
+        }
+    }
+
+    // MARK: - Mic bindings
+
+    /// Effective UID used as the binding key (explicit selection, else default).
+    var currentInputUID: String? {
+        if let selectedInputUID { return selectedInputUID }
+        return inputDevices.first(where: { $0.id == AudioDeviceUtils.defaultInputDeviceID() })?.uid
+            ?? inputDevices.first?.uid
+    }
+
+    func recallBindingForCurrentDevice() {
+        guard !manualProfileOverride, let uid = currentInputUID,
+              let binding = micBindings[uid] else { return }
+        suppressBindingPersist = true
+        inputChannelMode = binding.channelMode
+        suppressBindingPersist = false
+        audioEngine.setInputChannelMode(binding.channelMode)
+        if profileManager.profiles.contains(where: { $0.id == binding.profileID }) {
+            profileManager.setActive(binding.profileID)
+            if let profile = profileManager.activeProfile {
+                loadProfile(profile, bindToMic: false)
+            }
+        }
+    }
+
+    func persistCurrentMicBinding() {
+        guard let uid = currentInputUID else { return }
+        micBindings[uid] = MicBinding(
+            deviceUID: uid,
+            profileID: currentProfile.id,
+            channelMode: inputChannelMode)
+        try? micBindingStore?.save(micBindings)
+    }
+
+    func bindCurrentProfileToMic() {
+        manualProfileOverride = false
+        persistCurrentMicBinding()
+    }
+
+    // MARK: - Profile library
+
+    func selectProfile(id: UUID) {
+        profileManager.setActive(id)
+        if let profile = profileManager.activeProfile {
+            loadProfile(profile)
+        }
+    }
+
+    func deleteProfile(id: UUID) {
+        let wasActive = profileManager.activeProfileID == id
+        profileManager.delete(id)
+        if wasActive, let profile = profileManager.activeProfile {
+            loadProfile(profile)
+        }
+    }
+
+    @discardableResult
+    func importProfile(from url: URL) throws -> EQProfile {
+        let data = try Data(contentsOf: url)
+        let decoded = try ProfileManager.decodeProfile(from: data)
+        let imported = profileManager.importProfile(decoded)
+        selectProfile(id: imported.id)
+        return imported
+    }
+
+    func exportProfile(id: UUID, to url: URL) throws {
+        let data = try profileManager.exportData(for: id)
+        try data.write(to: url, options: .atomic)
+    }
+
+    func resetFactoryPreset(id: UUID) {
+        guard let restored = profileManager.resetFactoryPreset(id) else { return }
+        if currentProfile.id == id {
+            loadProfile(restored)
+        }
+    }
+
+    func resetAllFactoryPresets() {
+        let activeID = profileManager.activeProfileID
+        profileManager.resetAllFactoryPresets()
+        if let activeID, let restored = profileManager.profiles.first(where: { $0.id == activeID }) {
+            loadProfile(restored)
+        }
+    }
+
+    func updateBand(at index: Int, _ band: EQBand, persist: Bool = true) {
+        guard currentProfile.bands.indices.contains(index) else { return }
+        currentProfile.bands[index] = band
+        audioEngine.loadProfile(currentProfile)
+        if persist { commitProfileEdit() }
+    }
+
+    @discardableResult
+    func addBand(_ band: EQBand = EQBand()) -> EQBand? {
+        guard currentProfile.bands.count < RealtimeParametricEQ.maxBands else { return nil }
+        currentProfile.bands.append(band)
+        audioEngine.loadProfile(currentProfile)
+        commitProfileEdit()
+        return band
+    }
+
+    func removeBand(at index: Int) {
+        guard currentProfile.bands.indices.contains(index) else { return }
+        currentProfile.bands.remove(at: index)
+        audioEngine.loadProfile(currentProfile)
+        commitProfileEdit()
+    }
+
+    func commitProfileEdit() {
+        if currentProfile.preamp != preampDB {
+            currentProfile.preamp = preampDB
+        }
+        profileManager.update(currentProfile)
+        persistCurrentMicBinding()
+    }
+
+    var profileSaveError: String? { profileManager.lastSaveError }
+
+    func clearProfileSaveError() {
+        profileManager.clearSaveError()
+    }
+
+    func startEngine() {
+        audioEngine.start()
+    }
+
+    func stopEngine() {
+        audioEngine.stop()
+    }
+
+    func clearInputClipIndicator() {
+        inputClipActive = false
+        inputClipHoldUntil = nil
+        audioEngine.clearInputClipLatch()
+    }
+
+    func clearOutputClipIndicator() {
+        outputClipActive = false
+        outputClipHoldUntil = nil
+        audioEngine.clearOutputClipLatch()
+    }
+
+    private func syncOutputLevelPolling(for state: AudioEngineState) {
+        switch state {
+        case .running:
+            if metersVisible {
+                startOutputLevelPolling()
+            } else {
+                stopOutputLevelPolling()
+            }
+        case .idle, .failed, .starting:
+            stopOutputLevelPolling()
+            if state != .starting {
+                inputPeakDBFS = Self.outputMeterFloorDBFS
+                inputPeakHoldDBFS = Self.outputMeterFloorDBFS
+                outputPeakDBFS = Self.outputMeterFloorDBFS
+                outputPeakHoldDBFS = Self.outputMeterFloorDBFS
+                inputClipActive = false
+                outputClipActive = false
+                inputClipHoldUntil = nil
+                outputClipHoldUntil = nil
+            }
+        }
+    }
+
+    private func startOutputLevelPolling() {
+        guard outputLevelTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.pollLevels()
+            }
+        }
+        timer.tolerance = 0.01
+        RunLoop.main.add(timer, forMode: .common)
+        outputLevelTimer = timer
+        pollLevels()
+    }
+
+    private func stopOutputLevelPolling() {
+        outputLevelTimer?.invalidate()
+        outputLevelTimer = nil
+    }
+
+    private func pollLevels() {
+        pollOnePeak(
+            linear: audioEngine.latestInputPeakLinear(),
+            latched: audioEngine.inputClipLatched(),
+            clearLatch: { self.audioEngine.clearInputClipLatch() },
+            peak: &inputPeakDBFS,
+            hold: &inputPeakHoldDBFS,
+            clipActive: &inputClipActive,
+            holdUntil: &inputClipHoldUntil)
+        pollOnePeak(
+            linear: audioEngine.latestOutputPeakLinear(),
+            latched: audioEngine.outputClipLatched(),
+            clearLatch: { self.audioEngine.clearOutputClipLatch() },
+            peak: &outputPeakDBFS,
+            hold: &outputPeakHoldDBFS,
+            clipActive: &outputClipActive,
+            holdUntil: &outputClipHoldUntil)
+    }
+
+    private func pollOnePeak(
+        linear: Float,
+        latched: Bool,
+        clearLatch: () -> Void,
+        peak: inout Float,
+        hold: inout Float,
+        clipActive: inout Bool,
+        holdUntil: inout Date?
+    ) {
+        let db: Float = linear > 1e-9 ? 20 * log10(linear) : Self.outputMeterFloorDBFS
+        let nextPeak = max(db, Self.outputMeterFloorDBFS)
+        if abs(nextPeak - peak) > 0.05
+            || (nextPeak == Self.outputMeterFloorDBFS && peak != Self.outputMeterFloorDBFS) {
+            peak = nextPeak
+        }
+        let currentHold = hold
+        let nextHold = max(currentHold - Self.peakHoldDecayDB, nextPeak)
+        if abs(nextHold - currentHold) > 0.05
+            || (nextHold == Self.outputMeterFloorDBFS && currentHold != Self.outputMeterFloorDBFS) {
+            hold = nextHold
+        }
+        if latched {
+            clipActive = true
+            holdUntil = Date().addingTimeInterval(Self.clipHoldSeconds)
+            clearLatch()
+        }
+        if let until = holdUntil, Date() >= until {
+            clipActive = false
+            holdUntil = nil
+        }
+    }
+
+    func toggleEngine() {
+        if isProcessing { stopEngine() } else { startEngine() }
+    }
+
+    private func syncInputSignalPolling(for state: AudioEngineState) {
+        guard state == .running else {
+            inputSignalTimer?.invalidate()
+            inputSignalTimer = nil
+            setInputSignalStatus(.unknown)
+            return
+        }
+        guard inputSignalTimer == nil else { return }
+        inputSignalMonitor.reset(now: Date())
+        _ = inputSignalMonitor.observe(audioEngine.inputActivity(), now: Date())
+        let timer = Timer(timeInterval: Self.inputSignalPollInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.pollInputSignal()
+            }
+        }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        inputSignalTimer = timer
+    }
+
+    private func pollInputSignal() {
+        let status = inputSignalMonitor.observe(audioEngine.inputActivity(), now: Date())
+        setInputSignalStatus(status)
+    }
+
+    private func setInputSignalStatus(_ status: InputSignalStatus) {
+        if inputSignalStatus != status { inputSignalStatus = status }
+    }
+
+    func resetAudioEngine() {
+        audioEngine.stop()
+        audioEngine.start()
+    }
+
+    func refreshInputDevices() {
+        let devices = AudioDeviceUtils.allInputDevices()
+        if inputDevices != devices {
+            inputDevices = devices
+        }
+    }
+
+    func openPrivacySettings() {
+        PermissionHelper.openMicrophonePrivacySettings()
+    }
+
+    func toggleBypass() {
+        isBypassed.toggle()
+        audioEngine.setBypass(isBypassed)
+    }
+
+    func setPreamp(_ db: Double, persist: Bool = true) {
+        preampDB = db
+        guard persist else { return }
+        commitProfileEdit()
+    }
+
+    func applyAutoPreamp() {
+        setPreamp(GainMath.autoPreampDB(for: currentProfile.bands), persist: true)
+    }
+
+    func setOutputGain(_ db: Double) {
+        outputGainDB = db
+    }
+
+    func loadProfile(_ profile: EQProfile, bindToMic: Bool = true) {
+        let sanitized = ProfileManager.sanitize(profile).profile
+        currentProfile = sanitized
+        if showingB { bProfileID = sanitized.id } else { aProfileID = sanitized.id }
+        preampDB = sanitized.preamp
+        audioEngine.loadProfile(sanitized)
+        if bindToMic, !manualProfileOverride {
+            persistCurrentMicBinding()
+        }
+    }
+
+    func swapAB() {
+        if currentProfile.preamp != preampDB {
+            currentProfile.preamp = preampDB
+            profileManager.update(currentProfile)
+        }
+        showingB.toggle()
+        let slotID = showingB ? bProfileID : aProfileID
+        if let id = slotID, let profile = profileManager.profiles.first(where: { $0.id == id }) {
+            profileManager.setActive(id)
+            loadProfile(profile)
+        } else if showingB {
+            bProfileID = currentProfile.id
+        } else {
+            aProfileID = currentProfile.id
+        }
+    }
+}

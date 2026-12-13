@@ -1,0 +1,71 @@
+name: Build
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+# Superseded pushes/PR updates cancel in-flight runs (saves macOS minutes).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege: CI only needs to read the repo. (The release workflow
+# separately grants contents: write for publishing.)
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: SwiftLint (errors fail; warnings advisory)
+        run: |
+          which swiftlint || brew install swiftlint
+          swiftlint lint --reporter github-actions-logging Sources
+
+  build-macos:
+    runs-on: macos-26   # Apple Silicon runner (arm64)
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: Build SonarVoice (Debug)
+        run: |
+          set -o pipefail
+          xcodebuild -project SonarVoice.xcodeproj \
+                     -scheme SonarVoice \
+                     -configuration Debug \
+                     -destination 'platform=macOS,arch=arm64' \
+                     CODE_SIGNING_ALLOWED=NO \
+                     clean build
+
+      - name: Run Unit Tests
+        run: |
+          set -o pipefail
+          xcodebuild -project SonarVoice.xcodeproj \
+                     -scheme SonarVoice \
+                     -configuration Debug \
+                     -destination 'platform=macOS,arch=arm64' \
+                     CODE_SIGNING_ALLOWED=NO \
+                     test
+
+      - name: Verify arm64-only binary and macOS 14.2 deployment floor
+        run: |
+          APP=$(find ~/Library/Developer/Xcode/DerivedData -path '*Debug/SonarVoice.app/Contents/MacOS/SonarVoice' | head -1)
+          file "$APP"
+          file "$APP" | grep -q 'arm64' || { echo "Binary is not arm64"; exit 1; }
+          if file "$APP" | grep -q 'x86_64'; then echo "Binary contains x86_64 slice"; exit 1; fi
+          otool -l "$APP" | grep -A3 LC_BUILD_VERSION | grep -q 'minos 14.2' || {
+            echo "Expected minos 14.2 in LC_BUILD_VERSION"
+            otool -l "$APP" | grep -A4 LC_BUILD_VERSION
+            exit 1
+          }

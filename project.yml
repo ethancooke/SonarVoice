@@ -1,0 +1,114 @@
+# XcodeGen project definition for SonarVoice.
+#
+# The committed SonarVoice.xcodeproj is generated from this file:
+#   xcodegen generate
+#
+# Platform constraints are locked (see DECISIONS.md D-001 and
+# Documentation/Xcode-Setup.md): macOS 14.2+ deployment target,
+# Apple Silicon (arm64) only — no Intel / x86_64.
+
+name: SonarVoice
+
+options:
+  bundleIdPrefix: com.sonarvoice
+  deploymentTarget:
+    macOS: "14.2"
+  createIntermediateGroups: true
+
+packages:
+  # Lock-free atomics for audio-thread parameter flags (bypass, etc.).
+  # The Synchronization framework's Atomic requires macOS 15; we deploy to 14.2.
+  Atomics:
+    url: https://github.com/apple/swift-atomics.git
+    from: "1.3.1"
+
+settings:
+  base:
+    MACOSX_DEPLOYMENT_TARGET: "14.2"
+    ARCHS: arm64
+    VALID_ARCHS: arm64
+    SUPPORTED_PLATFORMS: macosx
+    SWIFT_VERSION: "5.0"
+  configs:
+    Debug:
+      ONLY_ACTIVE_ARCH: YES
+    Release:
+      ONLY_ACTIVE_ARCH: NO
+
+targets:
+  SonarVoice:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/SonarVoice
+      - path: Assets/Assets.xcassets
+    dependencies:
+      - package: Atomics
+        product: Atomics
+    entitlements:
+      path: Sources/SonarVoice/Resources/Entitlements.entitlements
+      properties:
+        # REQUIRED under the hardened runtime for physical-mic IOProc capture.
+        # Declared here so `xcodegen generate` regenerates the file WITH the
+        # key — a path-only entitlements block overwrites the file with an
+        # empty <dict/> and drops it. Do not remove.
+        com.apple.security.device.audio-input: true
+    info:
+      path: Sources/SonarVoice/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: SonarVoice
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSApplicationCategoryType: public.app-category.music
+        NSMicrophoneUsageDescription: >-
+          SonarVoice captures the microphone you select so it can equalize
+          that signal and send it to the SonarVoice Mic virtual input.
+          Audio never leaves this Mac.
+        NSHumanReadableCopyright: "Copyright © 2026 SonarVoice contributors. Apache License 2.0."
+    postbuildScripts:
+      # actool emits a stripped-down AppIcon.icns; replace with the full multi-size
+      # icon so Dock/Finder always have every required representation.
+      - name: Install Full App Icon
+        script: |
+          FULL_ICON="${SRCROOT}/Assets/icon-exports/SonarVoice.icns"
+          DEST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/AppIcon.icns"
+          if [ -f "$FULL_ICON" ]; then
+            cp "$FULL_ICON" "$DEST"
+          fi
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sonarvoice.SonarVoice
+        PRODUCT_NAME: SonarVoice
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        # Ad-hoc signing for local development; set a real team before distributing.
+        CODE_SIGN_IDENTITY: "-"
+        ENABLE_HARDENED_RUNTIME: YES
+
+  SonarVoiceTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Sources/SonarVoiceTests
+    dependencies:
+      - target: SonarVoice
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sonarvoice.SonarVoiceTests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  SonarVoice:
+    build:
+      targets:
+        SonarVoice: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - SonarVoiceTests
+    archive:
+      config: Release
