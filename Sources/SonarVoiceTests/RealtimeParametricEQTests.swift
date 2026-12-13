@@ -76,6 +76,7 @@ final class RealtimeParametricEQTests: XCTestCase {
 
     /// Same scenario verified through the spectrum analyzer path (pre/post tap
     /// equivalent): FFT of the EQ'd tone must peak at ~+5 dBFS near 1 kHz.
+    #if canImport(Accelerate)
     func testSpectrumConfirmsFiveDBAfterProfileApplied() throws {
         let profile = EQProfile(
             id: UUID(),
@@ -106,6 +107,7 @@ final class RealtimeParametricEQTests: XCTestCase {
         XCTAssertEqual(bins[peakIndex], 5.0, accuracy: 1.5,
                        "spectrum reads +5 dBFS after +3 dB tone + +2 dB EQ profile")
     }
+    #endif
 
     func testSineThroughPeakingMatchesAnalyticGain() {
         let eq = RealtimeParametricEQ()

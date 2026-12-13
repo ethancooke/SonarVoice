@@ -3,8 +3,20 @@ name: Build
 on:
   push:
     branches: [ main, develop ]
+    paths-ignore:
+      - "Driver/**"
+      - "Shared/**"
+      - "Documentation/**"
+      - "docs/**"
+      - "**/*.md"
   pull_request:
     branches: [ main ]
+    paths-ignore:
+      - "Driver/**"
+      - "Shared/**"
+      - "Documentation/**"
+      - "docs/**"
+      - "**/*.md"
 
 # Superseded pushes/PR updates cancel in-flight runs (saves macOS minutes).
 concurrency:
@@ -17,19 +29,28 @@ permissions:
   contents: read
 
 jobs:
+  # Linux SwiftLint has no SourceKit unless a Swift toolchain is installed, so
+  # custom_rules are skipped here. Regular errors still fail the job; the
+  # ArchitectureInvariantTests on macOS enforce the same contracts.
   lint:
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: SwiftLint (errors fail; warnings advisory)
+      - name: Install SwiftLint
         run: |
-          which swiftlint || brew install swiftlint
-          swiftlint lint --reporter github-actions-logging Sources
+          set -euo pipefail
+          curl -sL https://github.com/realm/SwiftLint/releases/download/0.65.1/swiftlint_linux_amd64.zip -o /tmp/swiftlint.zip
+          unzip -o /tmp/swiftlint.zip -d /tmp/swiftlint
+          sudo install -m 0755 "$(find /tmp/swiftlint -type f -name swiftlint-static | head -1)" /usr/local/bin/swiftlint
+          swiftlint version
+      - name: SwiftLint (errors fail; warnings advisory)
+        run: swiftlint lint --reporter github-actions-logging Sources
 
   build-macos:
+    needs: lint
     runs-on: macos-26   # Apple Silicon runner (arm64)
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

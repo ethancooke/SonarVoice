@@ -129,6 +129,7 @@ final class SafetyLimiterTests: XCTestCase {
     }
 }
 
+#if os(macOS)
 final class MicBindingStoreTests: XCTestCase {
 
     func testBindAndRecallByDeviceUID() throws {
@@ -156,6 +157,7 @@ final class MicBindingStoreTests: XCTestCase {
         XCTAssertEqual(store.loadAll()["bt"]?.profileID, FactoryPresetID.headsetBluetooth)
     }
 }
+#endif
 
 final class FactoryPresetLoadingTests: XCTestCase {
 
@@ -175,6 +177,7 @@ final class FactoryPresetLoadingTests: XCTestCase {
     }
 }
 
+#if os(macOS)
 @MainActor
 final class MicBindingRecallTests: XCTestCase {
 
@@ -233,6 +236,7 @@ private final class BindingMockEngine: AudioEngineProtocol {
     func clearOutputClipLatch() {}
     func inputActivity() -> AudioInputActivity { AudioInputActivity(renderCycles: 0, signalCycles: 0) }
 }
+#endif
 
 final class MonoEQProcessingTests: XCTestCase {
 

@@ -13,6 +13,7 @@ SonarVoice is a focused, open-source macOS parametric equalizer targeting macOS 
 Run both before opening a PR:
 
 - **Lint**: `swiftlint lint Sources` (includes custom architectural and realtime-safety rules; errors fail CI).
+- **Linux DSP** (optional, no Xcode): `Scripts/linux-dsp-test.sh` — builds the Apple-free DSP sources and runs 41 unit tests.
 - **Tests**: `xcodebuild -project SonarVoice.xcodeproj -scheme SonarVoice -destination 'platform=macOS,arch=arm64' test` (includes `ArchitectureInvariantTests` enforcing platform, entitlement, module-boundary, and lock-free contracts).
 
 ## PR & Release Notes

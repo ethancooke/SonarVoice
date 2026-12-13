@@ -1,5 +1,10 @@
 import Foundation
 import Atomics
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// The live parametric EQ: a bank of cascaded biquads processed on the realtime
 /// audio thread, with a lock-free single-producer/single-consumer command ring
