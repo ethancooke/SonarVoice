@@ -164,7 +164,7 @@ void sv_mach_port_release(unsigned int port) {
 
 int sv_mach_server_check_in(const char *name, unsigned int *out_port) {
     if (name == NULL || out_port == NULL) {
-        return BOOTSTRAP_INVALID_ARGUMENT;
+        return KERN_INVALID_ARGUMENT;
     }
     mach_port_t port = MACH_PORT_NULL;
     kern_return_t kr = bootstrap_check_in(bootstrap_port, name, &port);
