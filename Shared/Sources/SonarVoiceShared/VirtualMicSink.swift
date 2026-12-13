@@ -37,7 +37,9 @@ public enum VirtualMicChannelMode: UInt32, Sendable {
 ///
 /// Integration after both PRs land:
 /// 1. Add `Shared/` as a local Swift package (or compile `SonarVoiceShared` sources into the app).
-/// 2. Replace the no-op sink with `SharedMemoryVirtualMicSink()`.
+/// 2. Replace the no-op sink with `try SharedMemoryVirtualMicSink()` on a non-RT thread.
+///    That looks up the HAL Mach service and maps a memory entry. Do not `try?` — a
+///    missing driver must fail setup, not silently feed silence.
 /// 3. From the capture/EQ render callback, call `write(monoFrames:frameCount:sampleRate:)` with the
 ///    processed mono Float32 buffer and the IO sample rate (44100 or 48000).
 /// 4. When the UI toggles mono vs stereo-dup, call `setChannelMode` (non-RT is fine; it only stores
@@ -57,6 +59,9 @@ public protocol VirtualMicSink: AnyObject {
 }
 
 public enum VirtualMicContract {
+    /// HAL Mach service listed in `AudioServerPlugIn_MachServices`.
+    public static let machServiceName = "com.sonarvoice.VirtualMic.ipc"
+    /// POSIX name used by in-process tests only (mode 0600).
     public static let shmName = "/com.sonarvoice.mic"
     public static let magic = SV_SHM_MAGIC
     public static let version = SV_SHM_VERSION

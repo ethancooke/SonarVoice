@@ -48,14 +48,50 @@ final class RingTests: XCTestCase {
         var seq: Float32 = 0
         writeRamp(count: cap, start: &seq)
         XCTAssertEqual(source.overrunCount, 0)
+        let readBefore = sv_atomic_load_u64(&map.header.pointee.readIndex)
         writeRamp(count: 8, start: &seq)
-        XCTAssertEqual(source.overrunCount, 1)
+        // Producer must not store readIndex (true SPSC).
+        XCTAssertEqual(sv_atomic_load_u64(&map.header.pointee.readIndex), readBefore)
+        XCTAssertEqual(source.overrunCount, 0)
         var out = [Float32](repeating: 0, count: cap)
         out.withUnsafeMutableBufferPointer { buf in
             _ = source.ring.readMono(buf.baseAddress!, frameCount: cap)
         }
+        XCTAssertEqual(source.overrunCount, 1)
         XCTAssertEqual(out.first, 8)
         XCTAssertEqual(out.last, Float32(cap + 7))
+    }
+
+    func testSecondInitializeDoesNotZeroLiveIndices() {
+        var seq: Float32 = 0
+        writeRamp(count: 16, start: &seq)
+        let writeBefore = sv_atomic_load_u64(&map.header.pointee.writeIndex)
+        XCTAssertEqual(SPSCFloatRing.initializeHeader(map.header), Int32(0))
+        XCTAssertEqual(sv_atomic_load_u64(&map.header.pointee.writeIndex), writeBefore)
+        XCTAssertEqual(map.header.pointee.magic, SV_SHM_MAGIC)
+    }
+
+    func testMemoryEntrySecondViewSeesWrites() throws {
+        let region = try AnonymousRingRegion()
+        let sink = SharedMemoryVirtualMicSink(region: region)
+        var tone: Float32 = 0.5
+        sink.write(monoFrames: &tone, frameCount: 1, sampleRate: 48_000)
+        let second = try region.mapSecondView()
+        defer { sv_ring_region_deallocate(second, UInt64(region.byteCount)) }
+        let other = SharedMemoryVirtualMicSource(pointer: second)
+        XCTAssertTrue(other.isWriterAlive)
+        var out: Float32 = 0
+        XCTAssertEqual(other.ring.readMono(&out, frameCount: 1), 1)
+        XCTAssertEqual(out, 0.5)
+    }
+
+    func testDefaultSinkThrowsWithoutHALService() {
+        XCTAssertThrowsError(try SharedMemoryVirtualMicSink()) { error in
+            guard case MachRingClientError.lookupOrMapFailed = error else {
+                XCTFail("expected lookup failure, got \(error)")
+                return
+            }
+        }
     }
 
     func testUnderrunFillsSilenceAndCounts() {

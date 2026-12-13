@@ -7,11 +7,14 @@
 extern "C" {
 #endif
 
-/// POSIX shm name. Leading slash is required. Kept short for Darwin's 31-char cap.
+/// POSIX shm name used **only by in-process tests**. Production IPC is the
+/// HAL Mach service `SV_MACH_SERVICE` (see VirtualMicMach.h).
 #define SV_SHM_NAME "/com.sonarvoice.mic"
 
 /// ASCII 'SVMC'
 #define SV_SHM_MAGIC 0x53564D43u
+/// Transient CAS sentinel while the winner fills the rest of the header.
+#define SV_SHM_MAGIC_BUSY 0x53564D01u
 #define SV_SHM_VERSION 1u
 
 /// Power-of-two mono frame slots (~341 ms at 48 kHz).
@@ -61,9 +64,16 @@ static inline const float *sv_ring_base_const(const void *region) {
 
 uint32_t sv_atomic_load_u32(const uint32_t *p);
 void sv_atomic_store_u32(uint32_t *p, uint32_t v);
+int sv_atomic_cas_u32(uint32_t *p, uint32_t expected, uint32_t desired);
 uint64_t sv_atomic_load_u64(const uint64_t *p);
 void sv_atomic_store_u64(uint64_t *p, uint64_t v);
 uint64_t sv_atomic_fetch_add_u64(uint64_t *p, uint64_t delta);
+int sv_atomic_cas_u64(uint64_t *p, uint64_t expected, uint64_t desired);
+
+/// Winner of the CAS on `magic` fills the header and stores `SV_SHM_MAGIC` last
+/// (release). Losers wait until magic is `SV_SHM_MAGIC`. Returns 1 if this
+/// caller initialized, 0 if already valid, -1 on timeout / foreign magic.
+int sv_header_initialize_once(SVShmHeader *header, uint32_t sample_rate_hz, uint32_t channel_mode);
 
 /// Non-variadic wrappers: Swift cannot call Darwin's `shm_open(const char *, int, ...)`.
 int sv_shm_open(const char *name, int oflag, unsigned int mode);

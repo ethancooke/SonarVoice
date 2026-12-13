@@ -17,7 +17,13 @@ let package = Package(
     targets: [
         .target(
             name: "SonarVoiceShmC",
-            publicHeadersPath: "include"
+            publicHeadersPath: "include",
+            cSettings: [
+                .unsafeFlags(["-Wno-deprecated-declarations"]),
+            ],
+            linkerSettings: [
+                .linkedFramework("Security"),
+            ]
         ),
         .target(
             name: "SonarVoiceShared",

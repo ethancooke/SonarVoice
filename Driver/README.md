@@ -11,8 +11,8 @@ buffers; AudioDriverKit is not granted for virtual devices — WWDC21 10190).
 ## Architecture
 
 ```
-physical mic → SonarVoice app (EQ) → POSIX shm ring → this HAL plug-in → clients
-                                                     (coreaudiod)
+physical mic → SonarVoice app (EQ) → Mach memory-entry ring → this HAL plug-in → clients
+                                                              (coreaudiod)
 ```
 
 The bundle is a CFPlugIn (`CFPlugInFactories` → `SonarVoiceDriverCreate`) that
@@ -41,27 +41,40 @@ rate) changes, the driver calls `RequestDeviceConfigurationChange`; the HAL
 stops IO and invokes `PerformDeviceConfigurationChange` so clients re-negotiate
 the stream format.
 
-## IPC: POSIX shared memory
+## IPC: Mach service + memory entry (not POSIX shm)
 
-**Mechanism:** `shm_open` / `mmap` of `/com.sonarvoice.mic` (see `Shared/`).
+**Mechanism:** the plug-in `mach_vm_allocate`s an anonymous ring, creates a
+`mach_make_memory_entry_64` send right, and vends that right over the HAL Mach
+service `com.sonarvoice.VirtualMic.ipc` (`AudioServerPlugIn_MachServices` in
+`Info.plist`). The app looks the service up, maps the entry, then writes the
+SPSC ring with atomics. **There is no Mach round-trip on the IO path** and
+**no well-known POSIX shm object.**
 
-**Why this, and not a file or a Mach RPC on the IO path:**
+**Why not `shm_open("/com.sonarvoice.mic", O_CREAT, 0666)`:**
 
-- The plug-in runs **inside sandboxed `coreaudiod`**. File I/O, UI, and client
-  HAL calls are forbidden. POSIX shm is IPC, not a document-directory file.
-- The driver **creates** the object (mode `0666`) at `Initialize`, so the
-  mapping exists even when the app is quit. IO then reads as silence.
-- The app opens the same name and writes the ring with atomics. No Mach
-  round-trip per buffer.
-- Mach services (`AudioServerPlugIn_MachServices`) *are* allowed, but they
-  still need a mapped region to move audio without blocking. One well-known
-  shm object is the whole contract: header (magic, version, rate, channel
-  mode, heartbeat, indices, overrun/underrun) plus a lock-free SPSC float ring.
+- `coreaudiod` runs as `_coreaudiod`; the app runs as the console user. Mode
+  `0600` cannot be opened by both. Mode `0666` is world-readable and
+  world-writable: any local process can tap live mic audio or inject frames.
+- A file in a shared directory is forbidden in the `coreaudiod` sandbox and
+  has the same permission problem.
 
-This choice has **not** been verified inside a live `coreaudiod` on this PR
-(CI cannot load HAL plug-ins). If `shm_open` is denied by a future sandbox,
-the fallback is: declare a Mach service in `Info.plist` and send a memory
-entry for the same header+ring layout.
+**Why not Mach RPC per buffer:** the realtime `ReadInput` path must not block
+on `mach_msg`. The Mach service is used once at setup to hand over a mapping.
+
+**Access control:** when the driver is Developer ID–signed, `handle_one`
+requires the sender’s Team ID (audit-token `SecCodeCopyGuestWithAttributes`)
+to match the plug-in’s Team ID. Ad-hoc / unsigned local builds cannot do Team
+ID matching; those still require looking up the HAL service (not a 0666 shm
+name). That residual is documented, not claimed as production hardening.
+
+**Header init:** `sv_header_initialize_once` CASes `magic` 0 → BUSY, fills
+indices, stores `SVMC` last with release. A second opener never zeros a live
+ring.
+
+**Tests:** `SharedMemoryMap` still uses POSIX shm **mode 0600** in-process
+(same uid). Production `SharedMemoryVirtualMicSink()` uses `MachRingClient`.
+
+Loading the Mach service inside a live `coreaudiod` is **not** verified by CI.
 
 ## Build
 
@@ -155,7 +168,9 @@ must exclude `com.sonarvoice.VirtualMic` from its physical-mic picker).
    - `write(monoFrames:frameCount:sampleRate:)` — RT-safe
    - `setChannelMode(_:)` — stereo-dup (default) or mono
    - `touchHeartbeat()` — if the engine is live but idle
-3. Construct `SharedMemoryVirtualMicSink()` on a non-RT thread at engine start.
+3. Construct `try SharedMemoryVirtualMicSink()` on a non-RT thread at engine
+   start. That call must be allowed to throw: a missing driver or Mach lookup
+   failure is a setup error, not a silent no-op.
 4. From the EQ output callback, write **mono Float32** frames and the current
    IO sample rate (44100 or 48000). Keep heartbeats &lt; 100 ms apart.
 5. Do not point the app’s capture device at `com.sonarvoice.VirtualMic`.

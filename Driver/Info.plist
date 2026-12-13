@@ -21,6 +21,10 @@
 		<key>7C3A91E2-4B6F-4D18-9E0A-2F8C1B5D7A44</key>
 		<string>SonarVoiceDriverCreate</string>
 	</dict>
+	<key>AudioServerPlugIn_MachServices</key>
+	<array>
+		<string>com.sonarvoice.VirtualMic.ipc</string>
+	</array>
 	<key>CFPlugInTypes</key>
 	<dict>
 		<key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>

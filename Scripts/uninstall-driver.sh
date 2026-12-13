@@ -18,5 +18,8 @@ else
   echo "No driver at ${dest}"
 fi
 
+# Leftover world-writable POSIX object from earlier driver revisions.
+shm_unlink /com.sonarvoice.mic 2>/dev/null || true
+
 killall coreaudiod 2>/dev/null || true
 echo "Uninstalled."

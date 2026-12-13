@@ -2,9 +2,12 @@ import SonarVoiceShmC
 
 /// Lock-free SPSC ring of mono Float32 frames in a mapped `SVShmHeader` region.
 ///
-/// Producer: the app (`writeMono`). Consumer: the HAL driver (`readMono` /
-/// `readInterleaved`). Indices increase monotonically; capacity is a power of
-/// two. Overrun drops the oldest unread audio. Underrun fills zeros.
+/// Producer: the app (`writeMono`) — only advances `writeIndex`.
+/// Consumer: the HAL driver (`readMono` / `readInterleaved`) — only advances
+/// `readIndex`. If the producer laps the consumer, the consumer skips to the
+/// latest `capacity` frames and increments `overrunCount`.
+///
+/// Indices increase monotonically; capacity is a power of two. Underrun fills zeros.
 public struct SPSCFloatRing: @unchecked Sendable {
     public let header: UnsafeMutablePointer<SVShmHeader>
     public let samples: UnsafeMutablePointer<Float32>
@@ -21,43 +24,27 @@ public struct SPSCFloatRing: @unchecked Sendable {
         mask = cap - 1
     }
 
+    /// Idempotent. Uses a CAS on `magic` so a second opener never zeros a live header.
+    @discardableResult
     public static func initializeHeader(
         _ header: UnsafeMutablePointer<SVShmHeader>,
         sampleRateHz: UInt32 = 48_000,
         channelMode: UInt32 = SV_CHANNEL_STEREO_DUP
-    ) {
-        header.pointee.magic = SV_SHM_MAGIC
-        header.pointee.version = SV_SHM_VERSION
-        header.pointee.ringCapacityFrames = SV_RING_CAPACITY_FRAMES
-        header.pointee.reserved0 = 0
-        sv_atomic_store_u32(&header.pointee.channelMode, channelMode)
-        sv_atomic_store_u32(&header.pointee.sampleRateHz, sampleRateHz)
-        sv_atomic_store_u64(&header.pointee.heartbeatHostTime, 0)
-        sv_atomic_store_u64(&header.pointee.writerSequence, 0)
-        sv_atomic_store_u64(&header.pointee.writeIndex, 0)
-        sv_atomic_store_u64(&header.pointee.readIndex, 0)
-        sv_atomic_store_u64(&header.pointee.overrunCount, 0)
-        sv_atomic_store_u64(&header.pointee.underrunCount, 0)
+    ) -> Int32 {
+        sv_header_initialize_once(header, sampleRateHz, channelMode)
     }
 
-    /// Realtime-safe producer. Never allocates. Drops oldest samples on overrun.
+    /// Realtime-safe producer. Never allocates. Never stores `readIndex`.
     @inline(__always)
     public func writeMono(_ src: UnsafePointer<Float32>, frameCount: Int) {
         guard frameCount > 0 else { return }
-        let w = sv_atomic_load_u64(&header.pointee.writeIndex)
-        let r = sv_atomic_load_u64(&header.pointee.readIndex)
-        let occupied = Int(w &- r)
-        var toWrite = frameCount
         var srcPtr = src
-        if occupied + toWrite > capacity {
-            let drop = occupied + toWrite - capacity
-            sv_atomic_store_u64(&header.pointee.readIndex, r &+ UInt64(drop))
-            sv_atomic_fetch_add_u64(&header.pointee.overrunCount, 1)
-            if toWrite > capacity {
-                srcPtr = src.advanced(by: toWrite - capacity)
-                toWrite = capacity
-            }
+        var toWrite = frameCount
+        if toWrite > capacity {
+            srcPtr = src.advanced(by: toWrite - capacity)
+            toWrite = capacity
         }
+        let w = sv_atomic_load_u64(&header.pointee.writeIndex)
         writeAll(srcPtr, count: toWrite, writeIndex: w)
         sv_atomic_store_u64(&header.pointee.writeIndex, w &+ UInt64(toWrite))
         sv_atomic_fetch_add_u64(&header.pointee.writerSequence, 1)
@@ -78,14 +65,21 @@ public struct SPSCFloatRing: @unchecked Sendable {
     }
 
     /// Realtime-safe consumer of mono frames. Fills silence on underrun.
+    /// `readIndex` is stored only here.
     @inline(__always)
     @discardableResult
     public func readMono(_ dst: UnsafeMutablePointer<Float32>, frameCount: Int) -> Int {
         guard frameCount > 0 else { return 0 }
         let w = sv_atomic_load_u64(&header.pointee.writeIndex)
-        let r = sv_atomic_load_u64(&header.pointee.readIndex)
-        let available = Int(w &- r)
-        let got = min(frameCount, max(available, 0))
+        var r = sv_atomic_load_u64(&header.pointee.readIndex)
+        var occupied = w &- r
+        let cap64 = UInt64(capacity)
+        if occupied > cap64 {
+            r = w &- cap64
+            occupied = cap64
+            sv_atomic_fetch_add_u64(&header.pointee.overrunCount, 1)
+        }
+        let got = min(frameCount, Int(occupied))
         let base = Int(r) & mask
         let first = min(got, capacity - base)
         for i in 0..<first {

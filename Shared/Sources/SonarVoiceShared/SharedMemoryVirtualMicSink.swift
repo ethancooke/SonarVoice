@@ -5,22 +5,39 @@ import SonarVoiceShmC
 /// Mapping happens in `init` (not realtime). After that, `write` / `touchHeartbeat`
 /// only store atomics and copy floats — no locks, no allocation, no ObjC.
 public final class SharedMemoryVirtualMicSink: VirtualMicSink, @unchecked Sendable {
-    private let map: SharedMemoryMap?
-    private let ring: SPSCFloatRing?
-
-    public init(map: SharedMemoryMap?) {
-        self.map = map
-        self.ring = map?.ring
+    private enum Storage {
+        case posix(SharedMemoryMap)
+        case mach(MachRingClient)
+        case anonymous(AnonymousRingRegion)
     }
 
-    /// Opens (and creates if needed) the well-known POSIX shm object.
-    public convenience init() {
-        self.init(map: try? SharedMemoryMap(name: VirtualMicContract.shmName, create: true))
+    private let storage: Storage
+    private let ring: SPSCFloatRing
+
+    public init(map: SharedMemoryMap) {
+        storage = .posix(map)
+        ring = map.ring
     }
 
-    /// Realtime-safe. No-ops if the mapping is missing.
+    public init(client: MachRingClient) {
+        storage = .mach(client)
+        ring = client.ring
+    }
+
+    public init(region: AnonymousRingRegion) {
+        storage = .anonymous(region)
+        ring = region.ring
+    }
+
+    /// Opens the HAL Mach service and maps the memory entry. Call from a non-RT
+    /// setup path. Throws if the driver is not loaded or the lookup fails —
+    /// do not swallow this; clients would otherwise hear only silence.
+    public convenience init() throws {
+        self.init(client: try MachRingClient.connect())
+    }
+
+    /// Realtime-safe.
     public func write(monoFrames: UnsafePointer<Float32>, frameCount: Int, sampleRate: Double) {
-        guard let ring else { return }
         let hz = UInt32(sampleRate.rounded())
         if hz == 44_100 || hz == 48_000 {
             sv_atomic_store_u32(&ring.header.pointee.sampleRateHz, hz)
@@ -30,34 +47,42 @@ public final class SharedMemoryVirtualMicSink: VirtualMicSink, @unchecked Sendab
     }
 
     public func setChannelMode(_ mode: VirtualMicChannelMode) {
-        guard let ring else { return }
         sv_atomic_store_u32(&ring.header.pointee.channelMode, mode.rawValue)
         touchHeartbeat()
     }
 
     public func touchHeartbeat() {
-        guard let ring else { return }
         sv_atomic_store_u64(&ring.header.pointee.heartbeatHostTime, HostTime.now())
     }
 }
 
 /// Driver-side / test-side reader. Not part of the app protocol.
 public final class SharedMemoryVirtualMicSource: @unchecked Sendable {
-    private let map: SharedMemoryMap
+    private let header: UnsafeMutablePointer<SVShmHeader>
     public let ring: SPSCFloatRing
 
     public init(map: SharedMemoryMap) {
-        self.map = map
-        self.ring = map.ring
+        header = map.header
+        ring = map.ring
+    }
+
+    public init(region: AnonymousRingRegion) {
+        header = region.header
+        ring = region.ring
+    }
+
+    public init(pointer: UnsafeMutableRawPointer) {
+        header = pointer.assumingMemoryBound(to: SVShmHeader.self)
+        ring = SPSCFloatRing(region: pointer)
     }
 
     public var isHeaderValid: Bool {
-        map.header.pointee.magic == SV_SHM_MAGIC && map.header.pointee.version == SV_SHM_VERSION
+        header.pointee.magic == SV_SHM_MAGIC && header.pointee.version == SV_SHM_VERSION
     }
 
     public var isWriterAlive: Bool {
         guard isHeaderValid else { return false }
-        let beat = sv_atomic_load_u64(&map.header.pointee.heartbeatHostTime)
+        let beat = sv_atomic_load_u64(&header.pointee.heartbeatHostTime)
         if beat == 0 { return false }
         let now = HostTime.now()
         let deltaTicks = now &- beat
@@ -65,20 +90,20 @@ public final class SharedMemoryVirtualMicSource: @unchecked Sendable {
     }
 
     public var publishedSampleRateHz: UInt32 {
-        sv_atomic_load_u32(&map.header.pointee.sampleRateHz)
+        sv_atomic_load_u32(&header.pointee.sampleRateHz)
     }
 
     public var publishedChannelMode: VirtualMicChannelMode {
-        let raw = sv_atomic_load_u32(&map.header.pointee.channelMode)
+        let raw = sv_atomic_load_u32(&header.pointee.channelMode)
         return VirtualMicChannelMode(rawValue: raw) ?? .stereoDup
     }
 
     public var overrunCount: UInt64 {
-        sv_atomic_load_u64(&map.header.pointee.overrunCount)
+        sv_atomic_load_u64(&header.pointee.overrunCount)
     }
 
     public var underrunCount: UInt64 {
-        sv_atomic_load_u64(&map.header.pointee.underrunCount)
+        sv_atomic_load_u64(&header.pointee.underrunCount)
     }
 
     /// Realtime-safe HAL `ReadInput` helper. Silence when the app is gone, the

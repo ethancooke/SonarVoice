@@ -2,7 +2,7 @@
 //
 // Pattern: Swift `@convention(c)` vtable, same approach as timschmolka/hush.
 // IO path: C primitives, atomics, memcpy/memset. No allocation, no file I/O,
-// no HAL client APIs, no UI.
+// no HAL client APIs, no UI, no os_unfair_lock.
 
 import CoreAudio
 import CoreAudio.AudioServerPlugIn
@@ -32,34 +32,43 @@ private let gLog = Logger(subsystem: VirtualMicContract.bundleIdentifier, catego
 
 // MARK: - Global state (HAL plug-ins are singletons)
 
-private let gLock: UnsafeMutablePointer<os_unfair_lock> = {
+private let gCOMLock: UnsafeMutablePointer<os_unfair_lock> = {
     let p = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
     p.initialize(to: os_unfair_lock())
     return p
 }()
 
-@inline(__always) private func lock() { os_unfair_lock_lock(gLock) }
-@inline(__always) private func unlock() { os_unfair_lock_unlock(gLock) }
+@inline(__always) private func lockCOM() { os_unfair_lock_lock(gCOMLock) }
+@inline(__always) private func unlockCOM() { os_unfair_lock_unlock(gCOMLock) }
+
+private func allocU32(_ value: UInt32) -> UnsafeMutablePointer<UInt32> {
+    let p = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+    p.initialize(to: value)
+    return p
+}
+
+private func allocU64(_ value: UInt64) -> UnsafeMutablePointer<UInt64> {
+    let p = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
+    p.initialize(to: value)
+    return p
+}
 
 private var gRefCount: UInt32 = 0
 nonisolated(unsafe) private var gHost: AudioServerPlugInHostRef?
-nonisolated(unsafe) private var gShm: SharedMemoryMap?
 nonisolated(unsafe) private var gRegion: UnsafeMutableRawPointer?
+nonisolated(unsafe) private var gRegionSize: UInt64 = 0
+nonisolated(unsafe) private var gMemoryEntry: mach_port_t = 0
+nonisolated(unsafe) private var gMachReceiveSource: DispatchSourceMachReceive?
 
-private var gIOCount: UInt64 = 0
-private var gHostTicksPerFrame: Float64 = 0
-private var gNumberTimeStamps: UInt64 = 0
-private var gAnchorHostTime: UInt64 = 0
-private var gClockSeed: UInt64 = 1
-
-private var gSampleRateHz: UInt32 = VirtualMicContract.defaultSampleRateHz
-private var gChannelCount: UInt32 = VirtualMicChannelMode.stereoDup.channelCount
-private var gPendingChange: UInt64 = 0
-private let gWatchStop: UnsafeMutablePointer<UInt32> = {
-    let p = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
-    p.initialize(to: 0)
-    return p
-}()
+private let gIOCount = allocU64(0)
+private let gHostTicksBits = allocU64(0)
+private let gNumberTimeStamps = allocU64(0)
+private let gAnchorHostTime = allocU64(0)
+private let gClockSeed = allocU64(1)
+private let gSampleRateHz = allocU32(VirtualMicContract.defaultSampleRateHz)
+private let gChannelCount = allocU32(VirtualMicChannelMode.stereoDup.channelCount)
+private let gPendingChange = allocU64(0)
+private let gWatchStop = allocU32(0)
 
 // MARK: - Format
 
@@ -81,7 +90,8 @@ private func asbd(rate: Float64, channels: UInt32) -> AudioStreamBasicDescriptio
 
 @inline(__always)
 private func currentASBD() -> AudioStreamBasicDescription {
-    asbd(rate: Float64(gSampleRateHz), channels: gChannelCount)
+    asbd(rate: Float64(sv_atomic_load_u32(gSampleRateHz)),
+         channels: sv_atomic_load_u32(gChannelCount))
 }
 
 @inline(__always)
@@ -207,24 +217,24 @@ private func makeInterface() -> AudioServerPlugInDriverInterface {
         _reserved: nil,
         QueryInterface: { driver, uuid, outInterface in queryInterface(driver, uuid, outInterface) },
         AddRef: { _ in
-            lock()
+            lockCOM()
             if gRefCount < UInt32.max { gRefCount += 1 }
             let r = gRefCount
-            unlock()
+            unlockCOM()
             return r
         },
         Release: { _ in
-            lock()
+            lockCOM()
             if gRefCount > 0 { gRefCount -= 1 }
             let r = gRefCount
-            unlock()
+            unlockCOM()
             return r
         },
         Initialize: { _, host in
             gHost = host
-            openSharedMemory()
+            openRingAndMachService()
             startWatchThread()
-            gLog.info("SonarVoice Mic initialized (POSIX shm \(VirtualMicContract.shmName, privacy: .public))")
+            gLog.info("SonarVoice Mic initialized (Mach \(VirtualMicContract.machServiceName, privacy: .public))")
             return noErr
         },
         CreateDevice: { _, _, _, _ in kAudioHardwareUnsupportedOperationError },
@@ -233,7 +243,7 @@ private func makeInterface() -> AudioServerPlugInDriverInterface {
         RemoveDeviceClient: { _, _, _ in noErr },
         PerformDeviceConfigurationChange: { _, device, action, _ in performChange(device, action) },
         AbortDeviceConfigurationChange: { _, _, _, _ in
-            lock(); gPendingChange = 0; unlock()
+            sv_atomic_store_u64(gPendingChange, 0)
             return noErr
         },
         HasProperty: { (_, obj, _, addr) in DarwinBoolean(hasProperty(obj, addr)) },
@@ -280,25 +290,43 @@ private func queryInterface(_ driver: UnsafeMutableRawPointer?,
     }
     let requested = CFUUIDCreateFromUUIDBytes(kCFAllocatorDefault, uuid)
     if CFEqual(requested, gDriverIfaceUUID) || CFEqual(requested, gIUnknownUUID) {
-        lock(); if gRefCount < UInt32.max { gRefCount += 1 }; unlock()
+        lockCOM(); if gRefCount < UInt32.max { gRefCount += 1 }; unlockCOM()
         outInterface.pointee = UnsafeMutableRawPointer(gDriverRef)
         return HRESULT(0)
     }
     return HRESULT(bitPattern: 0x8000_0004)
 }
 
-// MARK: - Shared memory + config watch
+// MARK: - Anonymous ring + Mach service
 
-private func openSharedMemory() {
-    do {
-        let map = try SharedMemoryMap(name: VirtualMicContract.shmName, create: true)
-        gShm = map
-        gRegion = map.pointer
-    } catch {
-        gShm = nil
+private func openRingAndMachService() {
+    var ptr: UnsafeMutableRawPointer?
+    var size: UInt64 = 0
+    var entry: UInt32 = 0
+    let kr = sv_ring_region_allocate(&ptr, &size, &entry)
+    guard kr == KERN_SUCCESS, let ptr else {
+        gLog.error("mach_vm_allocate ring failed: \(kr)")
         gRegion = nil
-        gLog.error("shm_open(\(VirtualMicContract.shmName, privacy: .public)) failed: \(String(describing: error), privacy: .public)")
+        return
     }
+    gRegion = ptr
+    gRegionSize = size
+    gMemoryEntry = entry
+    _ = SPSCFloatRing.initializeHeader(ptr.assumingMemoryBound(to: SVShmHeader.self))
+    gLog.info("anonymous ring \(size) bytes")
+
+    var service: UInt32 = 0
+    let check = VirtualMicContract.machServiceName.withCString { sv_mach_server_check_in($0, &service) }
+    guard check == KERN_SUCCESS else {
+        gLog.error("bootstrap_check_in(\(VirtualMicContract.machServiceName, privacy: .public)) failed: \(check)")
+        return
+    }
+    let source = DispatchSource.makeMachReceiveSource(port: service, queue: DispatchQueue.global(qos: .utility))
+    source.setEventHandler {
+        _ = sv_mach_server_handle_one(service, gMemoryEntry, gRegionSize)
+    }
+    source.resume()
+    gMachReceiveSource = source
 }
 
 private func startWatchThread() {
@@ -325,11 +353,9 @@ private func watchLoop() {
         let channels: UInt32 = (mode == SV_CHANNEL_MONO) ? 1 : 2
         guard isSupported(rate: rate, channels: channels) else { continue }
 
-        lock()
-        let curRate = gSampleRateHz
-        let curCh = gChannelCount
-        let pending = gPendingChange
-        unlock()
+        let curRate = sv_atomic_load_u32(gSampleRateHz)
+        let curCh = sv_atomic_load_u32(gChannelCount)
+        let pending = sv_atomic_load_u64(gPendingChange)
         if rate == curRate && channels == curCh { continue }
         if pending != 0 { continue }
         requestChange(rate: rate, channels: channels)
@@ -339,26 +365,30 @@ private func watchLoop() {
 private func requestChange(rate: UInt32, channels: UInt32) {
     guard let host = gHost else { return }
     let action = packChange(rate: rate, channels: channels)
-    lock(); gPendingChange = action; unlock()
-    _ = host.pointee.RequestDeviceConfigurationChange(host, Obj.device, action, nil)
+    sv_atomic_store_u64(gPendingChange, action)
+    let status = host.pointee.RequestDeviceConfigurationChange(host, Obj.device, action, nil)
+    if status != noErr {
+        sv_atomic_store_u64(gPendingChange, 0)
+        gLog.error("RequestDeviceConfigurationChange failed: \(status)")
+    }
 }
 
 private func performChange(_ device: AudioObjectID, _ action: UInt64) -> OSStatus {
     guard device == Obj.device else { return kAudioHardwareBadObjectError }
     let (rate, channels) = unpackChange(action)
     guard isSupported(rate: rate, channels: channels) else { return kAudioHardwareIllegalOperationError }
-    lock()
-    gSampleRateHz = rate
-    gChannelCount = channels
-    gPendingChange = 0
-    gClockSeed &+= 1
-    recomputeHostTicksLocked()
-    unlock()
+    sv_atomic_store_u32(gSampleRateHz, rate)
+    sv_atomic_store_u32(gChannelCount, channels)
+    sv_atomic_store_u64(gPendingChange, 0)
+    _ = sv_atomic_fetch_add_u64(gClockSeed, 1)
+    recomputeHostTicks()
     return noErr
 }
 
-private func recomputeHostTicksLocked() {
-    gHostTicksPerFrame = HostTime.hostClockFrequencyHz() / Float64(gSampleRateHz)
+private func recomputeHostTicks() {
+    let rate = max(sv_atomic_load_u32(gSampleRateHz), 1)
+    let ticks = HostTime.hostClockFrequencyHz() / Float64(rate)
+    sv_atomic_store_u64(gHostTicksBits, ticks.bitPattern)
 }
 
 // MARK: - Properties
@@ -441,24 +471,21 @@ private func value(for object: AudioObjectID,
         case kAudioDevicePropertyClockDomain: return .uint32(0)
         case kAudioDevicePropertyDeviceIsAlive: return .uint32(1)
         case kAudioDevicePropertyDeviceIsRunning:
-            lock(); let running = gIOCount > 0; unlock()
-            return .uint32(running ? 1 : 0)
+            return .uint32(sv_atomic_load_u64(gIOCount) > 0 ? 1 : 0)
         case kAudioDevicePropertyDeviceCanBeDefaultDevice,
              kAudioDevicePropertyDeviceCanBeDefaultSystemDevice: return .uint32(1)
         case kAudioDevicePropertyLatency, kAudioDevicePropertySafetyOffset, kAudioDevicePropertyIsHidden:
             return .uint32(0)
         case kAudioObjectPropertyControlList: return .empty
         case kAudioDevicePropertyNominalSampleRate:
-            lock(); let rate = gSampleRateHz; unlock()
-            return .float64(Float64(rate))
+            return .float64(Float64(sv_atomic_load_u32(gSampleRateHz)))
         case kAudioDevicePropertyAvailableNominalSampleRates:
             return .valueRanges(availableRates())
         case kAudioDevicePropertyPreferredChannelsForStereo:
-            lock(); let ch = gChannelCount; unlock()
+            let ch = sv_atomic_load_u32(gChannelCount)
             return ch == 1 ? .pair(1, 1) : .pair(1, 2)
         case kAudioDevicePropertyPreferredChannelLayout:
-            lock(); let ch = gChannelCount; unlock()
-            return .channelLayout(layoutForChannels(ch))
+            return .channelLayout(layoutForChannels(sv_atomic_load_u32(gChannelCount)))
         case kAudioDevicePropertyZeroTimeStampPeriod: return .uint32(kZeroTimeStampPeriod)
         default: return nil
         }
@@ -476,8 +503,7 @@ private func value(for object: AudioObjectID,
         case kAudioStreamPropertyStartingChannel: return .uint32(1)
         case kAudioStreamPropertyLatency: return .uint32(0)
         case kAudioStreamPropertyVirtualFormat, kAudioStreamPropertyPhysicalFormat:
-            lock(); let format = currentASBD(); unlock()
-            return .asbd(format)
+            return .asbd(currentASBD())
         case kAudioStreamPropertyAvailableVirtualFormats, kAudioStreamPropertyAvailablePhysicalFormats:
             return .rangedFormats(availableFormats())
         default: return nil
@@ -529,7 +555,7 @@ private func setData(_ obj: AudioObjectID,
             return kAudioHardwareBadPropertySizeError
         }
         let rate = UInt32(inData.load(as: Float64.self).rounded())
-        lock(); let channels = gChannelCount; unlock()
+        let channels = sv_atomic_load_u32(gChannelCount)
         guard isSupported(rate: rate, channels: channels) else { return kAudioHardwareIllegalOperationError }
         requestChange(rate: rate, channels: channels)
         return noErr
@@ -557,22 +583,22 @@ private func setData(_ obj: AudioObjectID,
 
 private func startIO(_ device: AudioObjectID) -> OSStatus {
     guard device == Obj.device else { return kAudioHardwareBadObjectError }
-    lock()
-    if gIOCount == 0 {
-        recomputeHostTicksLocked()
-        gNumberTimeStamps = 0
-        gAnchorHostTime = mach_absolute_time()
+    let previous = sv_atomic_fetch_add_u64(gIOCount, 1)
+    if previous == 0 {
+        recomputeHostTicks()
+        sv_atomic_store_u64(gNumberTimeStamps, 0)
+        sv_atomic_store_u64(gAnchorHostTime, mach_absolute_time())
     }
-    gIOCount += 1
-    unlock()
     return noErr
 }
 
 private func stopIO(_ device: AudioObjectID) -> OSStatus {
     guard device == Obj.device else { return kAudioHardwareBadObjectError }
-    lock()
-    if gIOCount > 0 { gIOCount -= 1 }
-    unlock()
+    while true {
+        let current = sv_atomic_load_u64(gIOCount)
+        if current == 0 { break }
+        if sv_atomic_cas_u64(gIOCount, current, current &- 1) != 0 { break }
+    }
     return noErr
 }
 
@@ -581,24 +607,34 @@ private func zeroTimeStamp(_ device: AudioObjectID,
                            _ outHostTime: UnsafeMutablePointer<UInt64>?,
                            _ outSeed: UnsafeMutablePointer<UInt64>?) -> OSStatus {
     guard device == Obj.device else { return kAudioHardwareBadObjectError }
-    lock()
+    var ticksPerFrame = Float64(bitPattern: sv_atomic_load_u64(gHostTicksBits))
+    if ticksPerFrame == 0 {
+        recomputeHostTicks()
+        ticksPerFrame = Float64(bitPattern: sv_atomic_load_u64(gHostTicksBits))
+    }
+    let hostTicksPerRingBuffer = ticksPerFrame * Float64(kZeroTimeStampPeriod)
     let currentHostTime = mach_absolute_time()
-    let hostTicksPerRingBuffer = gHostTicksPerFrame * Float64(kZeroTimeStampPeriod)
-    let nextHostTime = gAnchorHostTime + UInt64(Float64(gNumberTimeStamps + 1) * hostTicksPerRingBuffer)
-    if currentHostTime >= nextHostTime { gNumberTimeStamps += 1 }
-    outSampleTime?.pointee = Float64(gNumberTimeStamps * UInt64(kZeroTimeStampPeriod))
-    outHostTime?.pointee = gAnchorHostTime + UInt64(Float64(gNumberTimeStamps) * hostTicksPerRingBuffer)
-    outSeed?.pointee = gClockSeed
-    unlock()
+    let anchor = sv_atomic_load_u64(gAnchorHostTime)
+    var stamps = sv_atomic_load_u64(gNumberTimeStamps)
+    while true {
+        let nextHostTime = anchor &+ UInt64(Float64(stamps &+ 1) * hostTicksPerRingBuffer)
+        if currentHostTime < nextHostTime { break }
+        if sv_atomic_cas_u64(gNumberTimeStamps, stamps, stamps &+ 1) != 0 {
+            stamps &+= 1
+        } else {
+            stamps = sv_atomic_load_u64(gNumberTimeStamps)
+        }
+    }
+    outSampleTime?.pointee = Float64(stamps &* UInt64(kZeroTimeStampPeriod))
+    outHostTime?.pointee = anchor &+ UInt64(Float64(stamps) * hostTicksPerRingBuffer)
+    outSeed?.pointee = sv_atomic_load_u64(gClockSeed)
     return noErr
 }
 
 private func doIO(opID: UInt32, frames: UInt32, buffer: UnsafeMutableRawPointer?) -> OSStatus {
     guard opID == kIOOpReadInput, let buffer else { return noErr }
-    lock()
-    let channels = Int(gChannelCount)
-    let rate = gSampleRateHz
-    unlock()
+    let channels = Int(sv_atomic_load_u32(gChannelCount))
+    let rate = sv_atomic_load_u32(gSampleRateHz)
     let dst = buffer.assumingMemoryBound(to: Float32.self)
     let frameCount = Int(frames)
 

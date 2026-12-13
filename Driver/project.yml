@@ -64,6 +64,7 @@ targets:
         SKIP_INSTALL: NO
         INSTALL_PATH: "$(LOCAL_LIBRARY_DIR)/Audio/Plug-Ins/HAL"
         LD_RUNPATH_SEARCH_PATHS: "@loader_path/../Frameworks /usr/lib/swift"
+        OTHER_LDFLAGS: "-framework Security"
 
 schemes:
   SonarVoiceDriver:

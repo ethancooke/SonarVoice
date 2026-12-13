@@ -103,3 +103,4 @@ jobs:
           [[ "${EXEC}" == "SonarVoice" ]]
           plutil -extract CFPlugInFactories xml1 -o - "${PLIST}" | grep -q SonarVoiceDriverCreate
           plutil -extract CFPlugInTypes xml1 -o - "${PLIST}" | grep -q 443ABAB8-E7B3-491A-B985-BEB9187030DB
+          plutil -extract AudioServerPlugIn_MachServices xml1 -o - "${PLIST}" | grep -q com.sonarvoice.VirtualMic.ipc
