@@ -350,10 +350,8 @@ final class ProfileManagerTests: XCTestCase {
         XCTAssertEqual(EQProfile.factoryPresets.count, 6)
         XCTAssertTrue(EQProfile.factoryPresets.allSatisfy(\.isFactory))
         XCTAssertEqual(EQProfile.flat.preamp, 0)
-        XCTAssertEqual(
-            EQProfile.canonicalFactory(id: FactoryPresetID.dynamicBroadcast)?.preamp,
-            GainMath.autoPreampDB(for: EQProfile.canonicalFactory(id: FactoryPresetID.dynamicBroadcast)!.bands),
-            accuracy: 1e-9)
+        let broadcast = try XCTUnwrap(EQProfile.canonicalFactory(id: FactoryPresetID.dynamicBroadcast))
+        XCTAssertEqual(broadcast.preamp, GainMath.autoPreampDB(for: broadcast.bands), accuracy: 1e-9)
     }
 
     func testRumblePresetIsHighPassPlusLowShelf() throws {
