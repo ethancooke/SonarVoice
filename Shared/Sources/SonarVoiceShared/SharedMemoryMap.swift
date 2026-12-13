@@ -48,7 +48,7 @@ public final class SharedMemoryMap: @unchecked Sendable {
 
         var flags: Int32 = O_RDWR
         if create { flags |= O_CREAT }
-        let opened = name.withCString { shm_open($0, flags, 0o666) }
+        let opened = name.withCString { sv_shm_open($0, flags, 0o666) }
         guard opened >= 0 else { throw SharedMemoryMapError.shmOpenFailed(errno) }
         fd = opened
 
@@ -80,7 +80,7 @@ public final class SharedMemoryMap: @unchecked Sendable {
         munmap(pointer, byteCount)
         close(fd)
         if ownsUnlink {
-            name.withCString { _ = shm_unlink($0) }
+            name.withCString { _ = sv_shm_unlink($0) }
         }
     }
 }

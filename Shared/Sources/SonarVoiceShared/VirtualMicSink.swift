@@ -57,7 +57,7 @@ public protocol VirtualMicSink: AnyObject {
 }
 
 public enum VirtualMicContract {
-    public static let shmName = String(cString: SV_SHM_NAME)
+    public static let shmName = "/com.sonarvoice.mic"
     public static let magic = SV_SHM_MAGIC
     public static let version = SV_SHM_VERSION
     public static let headerSize = Int(SV_HEADER_SIZE)

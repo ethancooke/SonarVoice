@@ -5,7 +5,7 @@ import SonarVoiceShmC
 /// Producer: the app (`writeMono`). Consumer: the HAL driver (`readMono` /
 /// `readInterleaved`). Indices increase monotonically; capacity is a power of
 /// two. Overrun drops the oldest unread audio. Underrun fills zeros.
-public struct SPSCFloatRing: Sendable {
+public struct SPSCFloatRing: @unchecked Sendable {
     public let header: UnsafeMutablePointer<SVShmHeader>
     public let samples: UnsafeMutablePointer<Float32>
     public let capacity: Int

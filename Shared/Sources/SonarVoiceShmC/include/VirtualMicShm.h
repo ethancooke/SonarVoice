@@ -65,6 +65,10 @@ uint64_t sv_atomic_load_u64(const uint64_t *p);
 void sv_atomic_store_u64(uint64_t *p, uint64_t v);
 uint64_t sv_atomic_fetch_add_u64(uint64_t *p, uint64_t delta);
 
+/// Non-variadic wrappers: Swift cannot call Darwin's `shm_open(const char *, int, ...)`.
+int sv_shm_open(const char *name, int oflag, unsigned int mode);
+int sv_shm_unlink(const char *name);
+
 #ifdef __cplusplus
 }
 #endif
