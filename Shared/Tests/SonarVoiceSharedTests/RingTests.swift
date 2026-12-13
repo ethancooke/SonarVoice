@@ -23,25 +23,24 @@ final class RingTests: XCTestCase {
 
     func testWraparoundPreservesOrder() {
         let cap = VirtualMicContract.ringCapacityFrames
-        let chunk = 1000
         var seq: Float32 = 0
-        writeRamp(count: cap - 10, start: &seq)
-        var out = [Float32](repeating: 0, count: 20)
-        out.withUnsafeMutableBufferPointer { buf in
-            _ = source.ring.readMono(buf.baseAddress!, frameCount: 20)
+        // Park indices near the end of the power-of-two buffer, then drain
+        // so the next write straddles the wrap without overflowing capacity.
+        writeRamp(count: cap - 5, start: &seq)
+        var drain = [Float32](repeating: 0, count: cap - 5)
+        drain.withUnsafeMutableBufferPointer { buf in
+            XCTAssertEqual(source.ring.readMono(buf.baseAddress!, frameCount: cap - 5), cap - 5)
         }
-        XCTAssertEqual(out.first, 0)
-        XCTAssertEqual(out.last, 19)
 
-        writeRamp(count: chunk, start: &seq)
-        let remaining = cap - 10 - 20 + chunk
-        var all = [Float32](repeating: -1, count: remaining)
-        all.withUnsafeMutableBufferPointer { buf in
-            let got = source.ring.readMono(buf.baseAddress!, frameCount: remaining)
-            XCTAssertEqual(got, remaining)
+        let startVal = seq
+        writeRamp(count: 20, start: &seq)
+        var out = [Float32](repeating: -1, count: 20)
+        out.withUnsafeMutableBufferPointer { buf in
+            XCTAssertEqual(source.ring.readMono(buf.baseAddress!, frameCount: 20), 20)
         }
-        XCTAssertEqual(all.first, 20)
-        XCTAssertEqual(all.last, Float32(cap - 10 + chunk - 1))
+        XCTAssertEqual(out.first, startVal)
+        XCTAssertEqual(out.last, startVal + 19)
+        XCTAssertEqual(source.overrunCount, 0)
     }
 
     func testOverrunDropsOldestAndCounts() {

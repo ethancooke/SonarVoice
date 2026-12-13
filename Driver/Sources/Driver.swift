@@ -337,10 +337,10 @@ private func watchLoop() {
 }
 
 private func requestChange(rate: UInt32, channels: UInt32) {
-    guard let host = gHost, let iface = host.pointee else { return }
+    guard let host = gHost else { return }
     let action = packChange(rate: rate, channels: channels)
     lock(); gPendingChange = action; unlock()
-    _ = iface.pointee.RequestDeviceConfigurationChange(host, Obj.device, action, nil)
+    _ = host.pointee.RequestDeviceConfigurationChange(host, Obj.device, action, nil)
 }
 
 private func performChange(_ device: AudioObjectID, _ action: UInt64) -> OSStatus {
