@@ -283,6 +283,7 @@ private final class BindingMockEngine: AudioEngineProtocol {
 @MainActor
 final class CapturedInputBindingTests: XCTestCase {
 
+    @MainActor
     private struct Fixture {
         let directory: URL
         let suite: String
