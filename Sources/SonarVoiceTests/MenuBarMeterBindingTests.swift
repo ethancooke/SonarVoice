@@ -85,6 +85,8 @@ final class MenuBarMeterBindingTests: XCTestCase {
 private final class MeterMockEngine: AudioEngineProtocol {
     var state: AudioEngineState = .idle
     var onStateChange: ((AudioEngineState) -> Void)?
+    var virtualMicStatus: VirtualMicSinkStatus = .idle
+    var onVirtualMicStatusChange: ((VirtualMicSinkStatus) -> Void)?
     var onSpectrum: (([Float], [Float]) -> Void)?
     var inputLinear: Float = 0
     var outputLinear: Float = 0

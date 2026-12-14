@@ -10,6 +10,31 @@ public struct AudioInputDevice: Identifiable, Hashable, Sendable {
     public let inputChannelCount: Int
 }
 
+/// Retains a Core Audio system-object property listener and unregisters it on deinit.
+public final class AudioSystemListenerToken {
+    private let selector: AudioObjectPropertySelector
+    private let queue: DispatchQueue
+    private let block: AudioObjectPropertyListenerBlock
+    private let registered: Bool
+
+    fileprivate init(selector: AudioObjectPropertySelector,
+                     queue: DispatchQueue,
+                     block: @escaping AudioObjectPropertyListenerBlock,
+                     registered: Bool) {
+        self.selector = selector
+        self.queue = queue
+        self.block = block
+        self.registered = registered
+    }
+
+    deinit {
+        guard registered else { return }
+        var addr = AudioDeviceUtils.address(selector)
+        _ = AudioObjectRemovePropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject), &addr, queue, block)
+    }
+}
+
 /// Thin, synchronous wrappers around AudioObject property queries.
 /// All functions are safe to call from any non-realtime thread.
 public enum AudioDeviceUtils {
@@ -104,17 +129,34 @@ public enum AudioDeviceUtils {
     }
 
     /// Invokes `handler` (on `queue`, default main) whenever the set of hardware
-    /// audio devices changes. Retain the returned block to keep the listener alive.
+    /// audio devices changes. Retain the returned token to keep the listener alive;
+    /// releasing it unregisters the listener.
     @discardableResult
     public static func addDeviceListChangeListener(queue: DispatchQueue = .main,
-                                                   _ handler: @escaping () -> Void) -> AudioObjectPropertyListenerBlock {
-        var addr = address(kAudioHardwarePropertyDevices)
+                                                   _ handler: @escaping () -> Void) -> AudioSystemListenerToken {
+        addSystemListener(kAudioHardwarePropertyDevices, queue: queue, handler, failure: "device-list")
+    }
+
+    /// Invokes `handler` (on `queue`, default main) when the system default input
+    /// changes. Retain the returned token to keep the listener alive;
+    /// releasing it unregisters the listener.
+    @discardableResult
+    public static func addDefaultInputChangeListener(queue: DispatchQueue = .main,
+                                                     _ handler: @escaping () -> Void) -> AudioSystemListenerToken {
+        addSystemListener(kAudioHardwarePropertyDefaultInputDevice, queue: queue, handler, failure: "default-input")
+    }
+
+    private static func addSystemListener(_ selector: AudioObjectPropertySelector,
+                                          queue: DispatchQueue,
+                                          _ handler: @escaping () -> Void,
+                                          failure: String) -> AudioSystemListenerToken {
+        var addr = address(selector)
         let block: AudioObjectPropertyListenerBlock = { _, _ in handler() }
         let status = AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, queue, block)
         if status != noErr {
-            logger.error("Failed to observe device-list changes (OSStatus: \(status))")
+            logger.error("Failed to observe \(failure, privacy: .public) changes (OSStatus: \(status))")
         }
-        return block
+        return AudioSystemListenerToken(selector: selector, queue: queue, block: block, registered: status == noErr)
     }
 
     // MARK: - Per-device properties

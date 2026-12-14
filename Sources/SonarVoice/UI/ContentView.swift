@@ -113,15 +113,25 @@ struct ContentView: View {
         } message: {
             Text(dropErrorMessage ?? "")
         }
-        .alert("Couldn’t Save Profile", isPresented: Binding(
-            get: { appModel.profileSaveError != nil },
-            set: { if !$0 { appModel.clearProfileSaveError() } }
+        .alert(saveErrorTitle, isPresented: Binding(
+            get: { appModel.profileSaveError != nil || appModel.micBindingSaveError != nil },
+            set: { if !$0 { clearSaveErrors() } }
         )) {
-            Button("OK", role: .cancel) { appModel.clearProfileSaveError() }
+            Button("OK", role: .cancel) { clearSaveErrors() }
         } message: {
             Text(appModel.profileSaveError
+                  ?? appModel.micBindingSaveError
                   ?? "Your last edit could not be written to disk.")
         }
+    }
+
+    private var saveErrorTitle: String {
+        appModel.profileSaveError == nil ? "Couldn’t Save Mic Binding" : "Couldn’t Save Profile"
+    }
+
+    private func clearSaveErrors() {
+        appModel.clearProfileSaveError()
+        appModel.clearMicBindingSaveError()
     }
 
     private func handleDroppedFiles(_ urls: [URL]) {

@@ -232,10 +232,17 @@ final class MicBindingRecallTests: XCTestCase {
                 channelMode: .channel2)
         ])
 
+        let devices = FakeInputDevices()
+        devices.devices = [
+            AudioInputDevice(id: 1, uid: "uid-default", name: "Built-in", inputChannelCount: 1),
+            AudioInputDevice(id: 2, uid: "uid-scarlett", name: "Scarlett", inputChannelCount: 2),
+        ]
+        devices.defaultUID = "uid-default"
         let model = AppModel(
             audioEngine: BindingMockEngine(),
             profileManager: manager,
-            micBindingStore: bindings)
+            micBindingStore: bindings,
+            deviceCatalog: devices.catalog())
         model.manualProfileOverride = false
         model.selectedInputUID = "uid-scarlett"
 
@@ -251,6 +258,7 @@ private final class BindingMockEngine: AudioEngineProtocol {
     var virtualMicStatus: VirtualMicSinkStatus = .idle
     var onVirtualMicStatusChange: ((VirtualMicSinkStatus) -> Void)?
     var onSpectrum: (([Float], [Float]) -> Void)?
+    private(set) var selectedUIDs: [String?] = []
     func setSpectrumEnabled(_ enabled: Bool) {}
     func start() {}
     func stop() {}
@@ -259,7 +267,7 @@ private final class BindingMockEngine: AudioEngineProtocol {
     func setOutputGain(_ db: Double) {}
     func setLimiterEnabled(_ enabled: Bool) {}
     func loadProfile(_ profile: EQProfile) {}
-    func selectInputDevice(uid: String?) {}
+    func selectInputDevice(uid: String?) { selectedUIDs.append(uid) }
     func setInputChannelMode(_ mode: InputChannelMode) {}
     func latestInputPeakLinear() -> Float { 0 }
     func inputClipLatched() -> Bool { false }
@@ -269,6 +277,242 @@ private final class BindingMockEngine: AudioEngineProtocol {
     func clearOutputClipLatch() {}
     func inputActivity() -> AudioInputActivity { AudioInputActivity(renderCycles: 0, signalCycles: 0) }
 }
+
+/// Device-list and default-input callbacks drive binding recall. Unplugging a
+/// real interface is Mac-only; these tests use a fake device list.
+@MainActor
+final class CapturedInputBindingTests: XCTestCase {
+
+    @MainActor
+    private struct Fixture {
+        let directory: URL
+        let suite: String
+        let defaults: UserDefaults
+        let store: MicBindingStore
+        let manager: ProfileManager
+        let devices: FakeInputDevices
+        let engine: BindingMockEngine
+        let scarlettProfile: EQProfile
+        let laptopProfile: EQProfile
+
+        func makeModel() -> AppModel {
+            AppModel(
+                audioEngine: engine,
+                profileManager: manager,
+                micBindingStore: store,
+                deviceCatalog: devices.catalog())
+        }
+
+        func cleanup() {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+            try? FileManager.default.removeItem(at: directory)
+            defaults.removePersistentDomain(forName: suite)
+        }
+    }
+
+    private func makeFixture() throws -> Fixture {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "com.sonarvoice.tests.capture.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let profileStore = try ProfileStore(directory: directory, defaults: defaults)
+        let manager = ProfileManager(store: profileStore)
+        let scarlettProfile = manager.create(name: "Scarlett Mic")
+        let laptopProfile = manager.create(name: "Laptop Mic")
+        let store = try MicBindingStore(directory: directory)
+        try store.save([
+            "uid-scarlett": MicBinding(
+                deviceUID: "uid-scarlett", profileID: scarlettProfile.id, channelMode: .channel2),
+            "uid-laptop": MicBinding(
+                deviceUID: "uid-laptop", profileID: laptopProfile.id, channelMode: .sum),
+        ])
+        let devices = FakeInputDevices()
+        devices.devices = [Self.mic(2, "uid-scarlett", "Scarlett"), Self.mic(3, "uid-laptop", "Laptop")]
+        devices.defaultUID = "uid-scarlett"
+        return Fixture(
+            directory: directory,
+            suite: suite,
+            defaults: defaults,
+            store: store,
+            manager: manager,
+            devices: devices,
+            engine: BindingMockEngine(),
+            scarlettProfile: scarlettProfile,
+            laptopProfile: laptopProfile)
+    }
+
+    private static func mic(_ id: UInt32, _ uid: String, _ name: String) -> AudioInputDevice {
+        AudioInputDevice(id: id, uid: uid, name: name, inputChannelCount: 2)
+    }
+
+    func testSystemDefaultChangeLoadsThatDevicesBinding() throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanup() }
+        let model = fixture.makeModel()
+        XCTAssertEqual(model.currentInputUID, "uid-scarlett")
+        XCTAssertEqual(model.currentProfile.id, fixture.scarlettProfile.id)
+        XCTAssertEqual(model.inputChannelMode, .channel2)
+        XCTAssertNil(model.selectedInputUID)
+        XCTAssertTrue(fixture.engine.selectedUIDs.isEmpty)
+
+        fixture.devices.devices.append(Self.mic(4, "uid-extra", "Extra"))
+        fixture.devices.emitDeviceListChange()
+        XCTAssertEqual(model.currentProfile.id, fixture.scarlettProfile.id)
+        XCTAssertTrue(fixture.engine.selectedUIDs.isEmpty)
+
+        fixture.devices.defaultUID = "uid-laptop"
+        fixture.devices.emitDefaultInputChange()
+        XCTAssertEqual(model.currentInputUID, "uid-laptop")
+        XCTAssertEqual(model.currentProfile.id, fixture.laptopProfile.id)
+        XCTAssertEqual(model.inputChannelMode, .sum)
+        XCTAssertNil(model.selectedInputUID)
+        XCTAssertTrue(fixture.engine.selectedUIDs.isEmpty)
+    }
+
+    func testSystemDefaultUnplugFollowsTheNewDefault() throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanup() }
+        let model = fixture.makeModel()
+
+        fixture.devices.devices = [Self.mic(3, "uid-laptop", "Laptop")]
+        fixture.devices.defaultUID = "uid-laptop"
+        fixture.devices.emitDeviceListChange()
+        fixture.devices.emitDefaultInputChange()
+        XCTAssertNil(model.selectedInputUID)
+        XCTAssertEqual(model.currentInputUID, "uid-laptop")
+        XCTAssertEqual(model.currentProfile.id, fixture.laptopProfile.id)
+        XCTAssertTrue(fixture.engine.selectedUIDs.isEmpty)
+
+        fixture.devices.devices = [
+            Self.mic(3, "uid-laptop", "Laptop"),
+            Self.mic(2, "uid-scarlett", "Scarlett"),
+        ]
+        fixture.devices.emitDeviceListChange()
+        XCTAssertNil(model.selectedInputUID)
+        XCTAssertEqual(model.currentInputUID, "uid-laptop")
+        XCTAssertEqual(model.currentProfile.id, fixture.laptopProfile.id)
+        XCTAssertTrue(fixture.engine.selectedUIDs.isEmpty)
+    }
+
+    func testExplicitPickIgnoresDefaultInputChange() throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanup() }
+        let model = fixture.makeModel()
+        model.selectedInputUID = "uid-scarlett"
+        XCTAssertEqual(fixture.engine.selectedUIDs, ["uid-scarlett"])
+
+        fixture.devices.defaultUID = "uid-laptop"
+        fixture.devices.emitDefaultInputChange()
+        XCTAssertEqual(model.selectedInputUID, "uid-scarlett")
+        XCTAssertEqual(model.currentInputUID, "uid-scarlett")
+        XCTAssertEqual(model.currentProfile.id, fixture.scarlettProfile.id)
+        XCTAssertEqual(fixture.engine.selectedUIDs, ["uid-scarlett"])
+    }
+
+    func testUnplugClearsDeadUIDAndReplugRecapturesExplicitPick() throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanup() }
+        let model = fixture.makeModel()
+        model.selectedInputUID = "uid-scarlett"
+
+        fixture.devices.devices = [Self.mic(3, "uid-laptop", "Laptop")]
+        fixture.devices.defaultUID = "uid-laptop"
+        fixture.devices.emitDeviceListChange()
+        fixture.devices.emitDefaultInputChange()
+
+        XCTAssertNil(model.selectedInputUID)
+        XCTAssertEqual(model.currentInputUID, "uid-laptop")
+        XCTAssertEqual(model.currentProfile.id, fixture.laptopProfile.id)
+        XCTAssertEqual(model.inputChannelMode, .sum)
+        XCTAssertEqual(fixture.engine.selectedUIDs, ["uid-scarlett", nil])
+
+        model.inputChannelMode = .channel1
+        let saved = fixture.store.loadAll()
+        XCTAssertEqual(saved["uid-laptop"]?.channelMode, .channel1)
+        XCTAssertEqual(saved["uid-laptop"]?.profileID, fixture.laptopProfile.id)
+        XCTAssertEqual(saved["uid-scarlett"]?.channelMode, .channel2)
+        XCTAssertEqual(saved["uid-scarlett"]?.profileID, fixture.scarlettProfile.id)
+        XCTAssertNil(model.micBindingSaveError)
+
+        fixture.devices.devices = [
+            Self.mic(3, "uid-laptop", "Laptop"),
+            Self.mic(2, "uid-scarlett", "Scarlett"),
+        ]
+        fixture.devices.emitDeviceListChange()
+        XCTAssertEqual(model.selectedInputUID, "uid-scarlett")
+        XCTAssertEqual(model.currentInputUID, "uid-scarlett")
+        XCTAssertEqual(model.currentProfile.id, fixture.scarlettProfile.id)
+        XCTAssertEqual(model.inputChannelMode, .channel2)
+        XCTAssertEqual(fixture.engine.selectedUIDs, ["uid-scarlett", nil, "uid-scarlett"])
+    }
+
+    func testChoosingSystemDefaultWhileUnpluggedDoesNotRecapture() throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanup() }
+        let model = fixture.makeModel()
+        model.selectedInputUID = "uid-scarlett"
+        fixture.devices.devices = [Self.mic(3, "uid-laptop", "Laptop")]
+        fixture.devices.defaultUID = "uid-laptop"
+        fixture.devices.emitDeviceListChange()
+        XCTAssertNil(model.selectedInputUID)
+
+        model.selectedInputUID = nil
+        fixture.devices.devices = [
+            Self.mic(3, "uid-laptop", "Laptop"),
+            Self.mic(2, "uid-scarlett", "Scarlett"),
+        ]
+        fixture.devices.emitDeviceListChange()
+        XCTAssertNil(model.selectedInputUID)
+        XCTAssertEqual(model.currentInputUID, "uid-laptop")
+        XCTAssertEqual(model.currentProfile.id, fixture.laptopProfile.id)
+        XCTAssertEqual(fixture.engine.selectedUIDs, ["uid-scarlett", nil])
+    }
+
+    func testBindingSaveFailureIsVisible() throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanup() }
+        let model = fixture.makeModel()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: fixture.directory.path)
+        model.inputChannelMode = .channel1
+        let error = try XCTUnwrap(model.micBindingSaveError)
+        XCTAssertTrue(error.hasPrefix("Couldn’t save the mic binding"))
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fixture.directory.path)
+        model.inputChannelMode = .sum
+        XCTAssertNil(model.micBindingSaveError)
+        XCTAssertEqual(fixture.store.loadAll()["uid-scarlett"]?.channelMode, .sum)
+    }
+}
+
+private final class FakeInputDevices {
+    var devices: [AudioInputDevice] = []
+    var defaultUID: String?
+    private var deviceListHandlers: [() -> Void] = []
+    private var defaultInputHandlers: [() -> Void] = []
+
+    func catalog() -> InputDeviceCatalog {
+        InputDeviceCatalog(
+            devices: { self.devices },
+            defaultUID: { self.defaultUID },
+            observeDeviceList: { handler in
+                self.deviceListHandlers.append(handler)
+                return ListenerToken()
+            },
+            observeDefaultInput: { handler in
+                self.defaultInputHandlers.append(handler)
+                return ListenerToken()
+            })
+    }
+
+    func emitDeviceListChange() {
+        deviceListHandlers.forEach { $0() }
+    }
+
+    func emitDefaultInputChange() {
+        defaultInputHandlers.forEach { $0() }
+    }
+}
+
+private final class ListenerToken {}
 #endif
 
 final class MonoEQProcessingTests: XCTestCase {
