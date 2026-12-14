@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Scheme
-   LastUpgradeVersion = "1430"
+   LastUpgradeVersion = "1600"
    version = "1.7">
    <BuildAction
       parallelizeBuildables = "YES"
       buildImplicitDependencies = "YES"
+      buildArchitectures = "Automatic"
       runPostActionsOnFailure = "NO">
       <BuildActionEntries>
          <BuildActionEntry
@@ -15,7 +16,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "60809CC1F879F8CF964F4460"
+               BlueprintIdentifier = "C9EB7EDF846CF9D8D7DD0538"
                BuildableName = "SonarVoice.app"
                BlueprintName = "SonarVoice"
                ReferencedContainer = "container:SonarVoice.xcodeproj">
@@ -32,7 +33,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "60809CC1F879F8CF964F4460"
+            BlueprintIdentifier = "C9EB7EDF846CF9D8D7DD0538"
             BuildableName = "SonarVoice.app"
             BlueprintName = "SonarVoice"
             ReferencedContainer = "container:SonarVoice.xcodeproj">
@@ -44,7 +45,7 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "36105BA33909D9EE16616A04"
+               BlueprintIdentifier = "52D32302A295D1D17840F69A"
                BuildableName = "SonarVoiceTests.xctest"
                BlueprintName = "SonarVoiceTests"
                ReferencedContainer = "container:SonarVoice.xcodeproj">
@@ -68,7 +69,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "60809CC1F879F8CF964F4460"
+            BlueprintIdentifier = "C9EB7EDF846CF9D8D7DD0538"
             BuildableName = "SonarVoice.app"
             BlueprintName = "SonarVoice"
             ReferencedContainer = "container:SonarVoice.xcodeproj">
@@ -87,7 +88,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "60809CC1F879F8CF964F4460"
+            BlueprintIdentifier = "C9EB7EDF846CF9D8D7DD0538"
             BuildableName = "SonarVoice.app"
             BlueprintName = "SonarVoice"
             ReferencedContainer = "container:SonarVoice.xcodeproj">

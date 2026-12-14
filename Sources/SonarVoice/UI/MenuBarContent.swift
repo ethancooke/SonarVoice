@@ -1,4 +1,5 @@
 import SwiftUI
+import SonarVoiceShared
 
 struct MenuBarContent: View {
     @Environment(AppModel.self) private var appModel
@@ -31,6 +32,17 @@ struct MenuBarContent: View {
             ))
 
             Toggle("Safety limiter", isOn: $model.limiterEnabled)
+
+            Picker("Virtual mic", selection: $model.virtualMicChannelMode) {
+                ForEach(VirtualMicChannelMode.allModes, id: \.self) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.menu)
+            .controlSize(.small)
+            .help(
+                "Channel layout advertised by SonarVoice Mic. "
+                + "Stereo (L=R) duplicates mono to both channels; Mono exposes a 1-channel mic.")
 
             MenuBarMiniMeter()
                 .padding(.vertical, 2)

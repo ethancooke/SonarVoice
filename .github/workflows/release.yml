@@ -5,7 +5,7 @@ name: Release
 # notes (start from Documentation/RELEASE_NOTES_TEMPLATE.md) and publish.
 #
 # Signing/notarization run only when the repo secrets are configured:
-#   MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD   (Developer ID Application cert)
+#   MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD   (Developer ID Application + Installer certs)
 #   NOTARY_APPLE_ID, NOTARY_TEAM_ID, NOTARY_PASSWORD (app-specific password)
 # Without them the artifact is ad-hoc signed (testing only; Gatekeeper will
 # block it on other machines).
@@ -51,10 +51,13 @@ jobs:
           security default-keychain -s "$KEYCHAIN"
           security unlock-keychain -p ci "$KEYCHAIN"
           echo "$CERT_B64" | base64 --decode > cert.p12
-          security import cert.p12 -k "$KEYCHAIN" -P "$CERT_PWD" -T /usr/bin/codesign
+          security import cert.p12 -k "$KEYCHAIN" -P "$CERT_PWD" \
+            -T /usr/bin/codesign -T /usr/bin/pkgbuild -T /usr/bin/productbuild
           security set-key-partition-list -S apple-tool:,apple: -s -k ci "$KEYCHAIN"
           IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F'"' '/Developer ID Application/ {print $2; exit}')
+          INSTALLER_IDENTITY=$(security find-identity -v "$KEYCHAIN" | awk -F'"' '/Developer ID Installer/ {print $2; exit}')
           echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "INSTALLER_SIGN_IDENTITY=$INSTALLER_IDENTITY" >> "$GITHUB_ENV"
           rm cert.p12
 
       - name: Build release artifact
@@ -72,16 +75,21 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           NOTES_SRC="Documentation/RELEASE_NOTES_${TAG}.md"
           NOTES_OUT="build/release/release-notes.md"
-          DMG_SHA=$(awk '{print $1}' build/release/SonarVoice-*.dmg.sha256)
-          ZIP_SHA=$(awk '{print $1}' build/release/SonarVoice-*.zip.sha256)
-          DMG_NAME=$(basename build/release/SonarVoice-*.dmg)
-          ZIP_NAME=$(basename build/release/SonarVoice-*.zip)
+          VERSION=$(defaults read build/release/SonarVoice.app/Contents/Info.plist CFBundleShortVersionString)
+          PKG_NAME="SonarVoice-${VERSION}.pkg"
+          DMG_NAME="SonarVoice-${VERSION}.dmg"
+          ZIP_NAME="SonarVoice-${VERSION}.zip"
+          PKG_SHA=$(awk '{print $1}' "build/release/${PKG_NAME}.sha256")
+          DMG_SHA=$(awk '{print $1}' "build/release/${DMG_NAME}.sha256")
+          ZIP_SHA=$(awk '{print $1}' "build/release/${ZIP_NAME}.sha256")
 
           if [[ -f "$NOTES_SRC" ]]; then
             cp "$NOTES_SRC" "$NOTES_OUT"
             # Fill checksum placeholders if the notes doc hasn't been stamped yet.
-            DMG_SHA="$DMG_SHA" ZIP_SHA="$ZIP_SHA" DMG_NAME="$DMG_NAME" ZIP_NAME="$ZIP_NAME" \
+            PKG_SHA="$PKG_SHA" DMG_SHA="$DMG_SHA" ZIP_SHA="$ZIP_SHA" \
+            PKG_NAME="$PKG_NAME" DMG_NAME="$DMG_NAME" ZIP_NAME="$ZIP_NAME" \
               /usr/bin/perl -i -pe '
+                s/^(- `\Q$ENV{PKG_NAME}\E`.*?: ).*/$1`$ENV{PKG_SHA}`/;
                 s/^(- `\Q$ENV{DMG_NAME}\E`.*?: ).*/$1`$ENV{DMG_SHA}`/;
                 s/^(- `\Q$ENV{ZIP_NAME}\E`.*?: ).*/$1`$ENV{ZIP_SHA}`/;
               ' "$NOTES_OUT"
@@ -98,12 +106,13 @@ jobs:
 
           ## Install
 
-          Open \`${DMG_NAME}\` and drag SonarVoice to Applications. Signed and
-          notarized — opens with a single confirmation, no Gatekeeper workaround. A
-          \`.zip\` is also attached as an alternative.
+          Double-click \`${PKG_NAME}\` (also wrapped inside \`${DMG_NAME}\`) to install both
+          SonarVoice.app and the SonarVoice Mic driver in one step. Signed and notarized —
+          no Gatekeeper workaround. A standalone self-healing \`.zip\` is also attached.
 
           ## Checksums
 
+          - \`${PKG_NAME}\` — \`shasum -a 256\`: \`${PKG_SHA}\`
           - \`${DMG_NAME}\` — \`shasum -a 256\`: \`${DMG_SHA}\`
           - \`${ZIP_NAME}\` — \`shasum -a 256\`: \`${ZIP_SHA}\`
           EOF
@@ -116,6 +125,8 @@ jobs:
           draft: true
           body_path: build/release/release-notes.md
           files: |
+            build/release/SonarVoice-*.pkg
+            build/release/SonarVoice-*.pkg.sha256
             build/release/SonarVoice-*.dmg
             build/release/SonarVoice-*.dmg.sha256
             build/release/SonarVoice-*.zip

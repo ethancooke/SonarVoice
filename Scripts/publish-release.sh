@@ -19,17 +19,29 @@ cd "$ROOT"
 
 bash Scripts/release.sh
 
-ZIP=$(ls build/release/SonarVoice-*.zip)
-SHA=$(ls build/release/SonarVoice-*.zip.sha256)
+VERSION=$(defaults read build/release/SonarVoice.app/Contents/Info.plist CFBundleShortVersionString)
+if [[ "$TAG" != "v$VERSION" ]]; then
+  echo "ERROR: tag $TAG does not match built app version v$VERSION — bump project.yml + Driver/Info.plist first." >&2
+  exit 1
+fi
+
+PKG="build/release/SonarVoice-${VERSION}.pkg"
+PKG_SHA="${PKG}.sha256"
+DMG="build/release/SonarVoice-${VERSION}.dmg"
+DMG_SHA="${DMG}.sha256"
+ZIP="build/release/SonarVoice-${VERSION}.zip"
+ZIP_SHA="${ZIP}.sha256"
 
 git tag -f "$TAG"
 git push origin "HEAD:main" "refs/tags/$TAG"
 
-gh release create "$TAG" "$ZIP" "$SHA" \
+gh release create "$TAG" "$PKG" "$PKG_SHA" "$DMG" "$DMG_SHA" "$ZIP" "$ZIP_SHA" \
   --draft --title "SonarVoice $TAG" \
   --notes "Draft — fill in from Documentation/RELEASE_NOTES_TEMPLATE.md before publishing.
 
-**Requirements**: macOS 14.2+, Apple Silicon (M1 or newer). Grant \"System Audio Recording\" when prompted on first engine start."
+**Install:** Double-click \`$(basename "$PKG")\` to install SonarVoice and the SonarVoice Mic driver in one step.
+
+**Requirements**: macOS 14.2+, Apple Silicon (M1 or newer). Grant \"Microphone\" access when prompted on first engine start."
 
 echo ""
 echo "Draft release created: review and publish at:"

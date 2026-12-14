@@ -1,4 +1,5 @@
 import AppKit
+import SonarVoiceShared
 import SwiftUI
 import XCTest
 @testable import SonarVoice
@@ -300,6 +301,7 @@ private final class EditorMockAudioEngine: AudioEngineProtocol {
     func loadProfile(_ profile: EQProfile) {}
     func selectInputDevice(uid: String?) {}
     func setInputChannelMode(_ mode: InputChannelMode) {}
+    func setVirtualMicChannelMode(_ mode: VirtualMicChannelMode) {}
     func latestInputPeakLinear() -> Float { 0 }
     func inputClipLatched() -> Bool { false }
     func clearInputClipLatch() {}

@@ -27,7 +27,8 @@ struct AboutView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 attribution("SonarForge",
-                            "DSP, realtime engine discipline, and the EQ editor were adapted from SonarForge (Apache 2.0), flipped from the output path to the microphone input path.",
+                            "DSP, realtime engine discipline, and the EQ editor were adapted from SonarForge "
+                                + "(Apache 2.0), flipped from the output path to the microphone input path.",
                             link: "https://github.com/ethancooke/SonarForge")
                 attribution("Apple",
                             "Built on Core Audio HAL IOProcs, Accelerate/vDSP, and Apple's audio sample code.",

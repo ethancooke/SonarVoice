@@ -1,5 +1,17 @@
 import Foundation
 import CoreAudio
+import SonarVoiceShared
+
+extension VirtualMicChannelMode {
+    public static let allModes: [VirtualMicChannelMode] = [.stereoDup, .mono]
+
+    public var displayName: String {
+        switch self {
+        case .stereoDup: "Stereo (L=R)"
+        case .mono: "Mono (1 ch)"
+        }
+    }
+}
 
 /// Lifecycle state of the audio engine, surfaced to the UI layer.
 public enum AudioEngineState: Equatable, Sendable {
@@ -68,6 +80,8 @@ public protocol AudioEngineProtocol: AnyObject {
     func selectInputDevice(uid: String?)
     /// Channel 1 / Channel 2 / L+R sum for the current input device.
     func setInputChannelMode(_ mode: InputChannelMode)
+    /// Output channel layout advertised by the virtual mic (`SonarVoice Mic`).
+    func setVirtualMicChannelMode(_ mode: VirtualMicChannelMode)
 
     // MARK: - Level / digital clip
 

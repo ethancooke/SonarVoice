@@ -1,4 +1,5 @@
 import SwiftUI
+import SonarVoiceShared
 
 /// Compact engine lifecycle cluster for the window toolbar:
 /// status dot, input device picker, channel selector, Start/Stop, Reset.
@@ -62,17 +63,44 @@ struct EngineToolbarControls: View {
             .accessibilityLabel("Input device: \(selectedInputName)")
             .help("Physical microphone SonarVoice captures")
 
-            Picker("Channel", selection: Binding(
-                get: { appModel.inputChannelMode },
-                set: { appModel.inputChannelMode = $0 }
-            )) {
-                ForEach(InputChannelMode.allCases, id: \.self) { mode in
-                    Text(mode.displayName).tag(mode)
+            Menu {
+                Section("Input Channel") {
+                    ForEach(InputChannelMode.allCases, id: \.self) { mode in
+                        Button {
+                            appModel.inputChannelMode = mode
+                        } label: {
+                            if appModel.inputChannelMode == mode {
+                                Label(mode.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(mode.displayName)
+                            }
+                        }
+                    }
                 }
+                Section("Virtual Mic Output") {
+                    ForEach(VirtualMicChannelMode.allModes, id: \.self) { mode in
+                        Button {
+                            appModel.virtualMicChannelMode = mode
+                        } label: {
+                            if appModel.virtualMicChannelMode == mode {
+                                Label(mode.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(mode.displayName)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Text(appModel.inputChannelMode.displayName)
+                    .font(.callout)
+                    .lineLimit(1)
             }
-            .pickerStyle(.menu)
+            .menuStyle(.borderlessButton)
             .fixedSize()
-            .help("Which input channel feeds the mono EQ. Use Channel 1 for interfaces that put the mic on input 1 only.")
+            .accessibilityLabel(
+                "Input channel: \(appModel.inputChannelMode.displayName), "
+                + "virtual mic output: \(appModel.virtualMicChannelMode.displayName)")
+            .help("Input channel feeding the mono EQ, and virtual mic output layout (Stereo L=R or Mono).")
 
             Divider()
                 .frame(height: 14)
@@ -201,6 +229,49 @@ struct EngineStatusBanner: View {
     @Environment(AppModel.self) private var appModel
 
     var body: some View {
+        VStack(spacing: 8) {
+            if let message = appModel.driverInstallState.bannerMessage {
+                banner(tint: .orange) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "arrow.down.circle")
+                            .foregroundStyle(.orange)
+                            .accessibilityHidden(true)
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        if appModel.hasBundledDriverInstaller {
+                            Button(appModel.driverInstallState.actionTitle) {
+                                appModel.launchDriverInstaller()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .fixedSize()
+                        }
+                    }
+                }
+            }
+            if let installError = appModel.driverInstallError {
+                banner(tint: .red) {
+                    HStack(spacing: 10) {
+                        Text(installError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button("Dismiss") { appModel.clearDriverInstallError() }
+                            .controlSize(.small)
+                            .fixedSize()
+                    }
+                }
+            }
+            engineStateBanner
+        }
+    }
+
+    @ViewBuilder
+    private var engineStateBanner: some View {
         switch appModel.engineState {
         case .starting:
             banner(tint: .yellow) {
@@ -250,10 +321,20 @@ struct EngineStatusBanner: View {
             Group {
                 if let micIssue = appModel.virtualMicStatus.userFacingIssue {
                     banner(tint: .orange) {
-                        Text(micIssue)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 10) {
+                            Text(micIssue)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if canOfferDriverReinstall(for: appModel.virtualMicStatus) {
+                                Spacer(minLength: 8)
+                                Button(appModel.driverInstallState.actionTitle) {
+                                    appModel.launchDriverInstaller()
+                                }
+                                .controlSize(.small)
+                                .fixedSize()
+                            }
+                        }
                     }
                 }
                 if appModel.inputSignalStatus.isRunningWarning {
@@ -293,6 +374,15 @@ struct EngineStatusBanner: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(tint.opacity(0.22), lineWidth: 1)
             )
+    }
+
+    private func canOfferDriverReinstall(for status: VirtualMicSinkStatus) -> Bool {
+        guard appModel.hasBundledDriverInstaller,
+              !appModel.driverInstallState.needsInstallOrUpdate,
+              case .unavailable(let reason) = status else {
+            return false
+        }
+        return !reason.contains("only supports 44.1 / 48 kHz")
     }
 
     private func looksLikePermissionFailure(_ reason: String) -> Bool {

@@ -85,13 +85,29 @@ final class RingTests: XCTestCase {
         XCTAssertEqual(out, 0.5)
     }
 
-    func testDefaultSinkThrowsWithoutHALService() {
-        XCTAssertThrowsError(try SharedMemoryVirtualMicSink()) { error in
+    func testConnectThrowsWithoutHALService() {
+        let missing = "com.sonarvoice.VirtualMic.missing.\(ProcessInfo.processInfo.processIdentifier)"
+        XCTAssertThrowsError(try MachRingClient.connect(serviceName: missing)) { error in
             guard case MachRingClientError.lookupOrMapFailed = error else {
                 XCTFail("expected lookup failure, got \(error)")
                 return
             }
         }
+    }
+
+    func testImageSigningInfoResolvesCurrentImageAndFailsClosedOnMissingPath() {
+        var adhoc: Int32 = 0
+        var team = [CChar](repeating: 0, count: 64)
+        let ok = sv_image_signing_info(nil, &adhoc, &team, team.count)
+        XCTAssertEqual(ok, 1)
+        let teamString = String(cString: team)
+        XCTAssertTrue(adhoc == 1 || !teamString.isEmpty,
+                      "Expected test image to be ad-hoc or carry a Team ID")
+
+        var missingAdhoc: Int32 = 1
+        let missingOk = sv_image_signing_info("/nonexistent/SonarVoice.driver", &missingAdhoc, &team, team.count)
+        XCTAssertEqual(missingOk, 0)
+        XCTAssertEqual(missingAdhoc, 0)
     }
 
     func testHostileCapacityDoesNotChangeOwnedGeometry() {

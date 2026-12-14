@@ -1,4 +1,5 @@
 import XCTest
+import SonarVoiceShared
 @testable import SonarVoice
 
 /// AppModel publishes the peaks and clip flags the menu-bar ladders read.
@@ -103,6 +104,7 @@ private final class MeterMockEngine: AudioEngineProtocol {
     func loadProfile(_ profile: EQProfile) {}
     func selectInputDevice(uid: String?) {}
     func setInputChannelMode(_ mode: InputChannelMode) {}
+    func setVirtualMicChannelMode(_ mode: VirtualMicChannelMode) {}
     func latestInputPeakLinear() -> Float { inputLinear }
     func inputClipLatched() -> Bool { inputClip }
     func clearInputClipLatch() { inputClip = false }
