@@ -53,10 +53,35 @@ struct WelcomeView: View {
             }
             .font(.callout)
 
-            Label("EQ boosts can clip the input. Use Auto Preamp, lower interface gain if the input ladder hits red, and leave the safety limiter on.",
-                  systemImage: "exclamationmark.triangle")
+            Label(
+                "EQ boosts can clip the processed signal. Use Auto Preamp, lower interface gain "
+                    + "if the input ladder hits red, and leave the safety limiter on.",
+                systemImage: "exclamationmark.triangle"
+            )
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+            if let message = appModel.driverInstallState.bannerMessage,
+               appModel.hasBundledDriverInstaller {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button(appModel.driverInstallState.actionTitle) {
+                        appModel.launchDriverInstaller()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+                .padding(10)
+                .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
 
             Divider()
 

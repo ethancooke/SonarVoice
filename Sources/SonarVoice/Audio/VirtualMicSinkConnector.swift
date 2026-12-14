@@ -24,6 +24,11 @@ final class VirtualMicSinkSlot: SonarVoice.VirtualMicSink {
         }
     }
 
+    /// Control queue only. Updates the channel layout on the currently published sink.
+    func setChannelMode(_ mode: VirtualMicChannelMode) {
+        live?.setChannelMode(mode)
+    }
+
     /// Realtime-safe: atomic load, then a method call on a live object.
     /// Drops buffers whose sample rate is not 44.1 / 48 kHz so a 96 kHz capture
     /// cannot be published into a ring the driver still thinks is 48 kHz.
@@ -45,6 +50,7 @@ final class VirtualMicSinkConnector {
     private let makeSink: () throws -> SharedMemoryVirtualMicSink
     private let logger = Logger(subsystem: "com.sonarvoice.audio", category: "VirtualMic")
 
+    private(set) var channelMode: VirtualMicChannelMode = VirtualMicContract.defaultChannelMode
     private(set) var status: VirtualMicSinkStatus = .idle {
         didSet {
             guard status != oldValue else { return }
@@ -75,6 +81,7 @@ final class VirtualMicSinkConnector {
         var sample: Float32 = 0
         _ = source.isWriterAlive
         _ = source.publishedSampleRateHz
+        _ = source.publishedChannelMode
         _ = source.ring.readMono(&sample, frameCount: 1)
         sink.write(monoFrames: &sample, frameCount: 1, sampleRate: 48_000)
     }
@@ -84,6 +91,7 @@ final class VirtualMicSinkConnector {
         if status.isConnected { return }
         do {
             let sink = try makeSink()
+            sink.setChannelMode(channelMode)
             slot.publish(sink)
             status = .connected
             logger.info("Virtual mic writer connected")
@@ -91,6 +99,14 @@ final class VirtualMicSinkConnector {
             status = Self.status(for: error)
             logger.error("Virtual mic writer unavailable: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// Control queue only. Remembered across disconnects/reconnects and applied
+    /// immediately when a writer sink is already connected.
+    func setChannelMode(_ mode: VirtualMicChannelMode) {
+        channelMode = mode
+        slot.setChannelMode(mode)
+        logger.info("Virtual mic channel mode: \(mode.displayName, privacy: .public)")
     }
 
     /// Control queue only. Leaves the slot empty and surfaces `status`.
@@ -109,6 +125,8 @@ final class VirtualMicSinkConnector {
             switch mach {
             case .writerBusy:
                 return .writerBusy
+            case .lookupOrMapFailed(let status) where status == KERN_NO_ACCESS:
+                return .unavailable("SonarVoice Mic rejected the connection (signing mismatch)")
             case .lookupOrMapFailed:
                 return .unavailable("SonarVoice Mic driver is not loaded")
             case .headerInvalid:

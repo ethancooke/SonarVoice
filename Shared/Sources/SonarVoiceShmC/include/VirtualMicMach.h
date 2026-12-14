@@ -57,6 +57,12 @@ void sv_session_port_destroy(unsigned int recv);
 /// Unsigned/ad-hoc local-dev is the only path that may omit a Team ID.
 int sv_team_id_policy(int self_info_ok, int self_adhoc, const char *self_team, const char *guest_team);
 
+/// Reads the code-signing ad-hoc flag and Team ID of `path` (or, when `path` is
+/// NULL, of the Mach-O image containing this function via `dladdr`, so a HAL
+/// plug-in inspects its own `.driver` bundle rather than Apple's host helper).
+/// Returns 1 on success, 0 on failure (fail closed).
+int sv_image_signing_info(const char *path, int *out_adhoc, char *out_team, size_t out_team_len);
+
 #ifdef __cplusplus
 }
 #endif

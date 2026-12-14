@@ -2,6 +2,7 @@ import Foundation
 import Accelerate
 import CoreAudio
 import Atomics
+import SonarVoiceShared
 import os.log
 
 /// Mic-side audio engine: HAL IOProc on a physical input device → mono mix →
@@ -27,6 +28,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     private let deviceLogger = Logger(subsystem: "com.sonarvoice.audio", category: "DeviceManagement")
 
     private let controlQueue = DispatchQueue(label: "com.sonarvoice.audio.control", qos: .userInitiated)
+    private let controlQueueKey = DispatchSpecificKey<Void>()
 
     // MARK: - Public State
 
@@ -47,6 +49,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     private var currentInputDeviceID = AudioObjectID(kAudioObjectUnknown)
     private var selectedInputUID: String?
     private var pendingRestart = false
+    private var pendingRestartItem: DispatchWorkItem?
     /// User/engine intent to capture. Device-change debounce only restarts when
     /// this is still true after Stop has run.
     private var wantsRunning = false
@@ -123,29 +126,13 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
         logger.info("Spectrum analysis \(enabled ? "enabled" : "disabled", privacy: .public)")
     }
 
-    func latestInputPeakLinear() -> Float {
-        Float(bitPattern: renderContext.inputPeakBits.load(ordering: .relaxed))
-    }
+    func latestInputPeakLinear() -> Float { Float(bitPattern: renderContext.inputPeakBits.load(ordering: .relaxed)) }
+    func inputClipLatched() -> Bool { renderContext.inputClipLatched.load(ordering: .relaxed) }
+    func clearInputClipLatch() { renderContext.inputClipLatched.store(false, ordering: .relaxed) }
 
-    func inputClipLatched() -> Bool {
-        renderContext.inputClipLatched.load(ordering: .relaxed)
-    }
-
-    func clearInputClipLatch() {
-        renderContext.inputClipLatched.store(false, ordering: .relaxed)
-    }
-
-    func latestOutputPeakLinear() -> Float {
-        Float(bitPattern: renderContext.outputPeakBits.load(ordering: .relaxed))
-    }
-
-    func outputClipLatched() -> Bool {
-        renderContext.outputClipLatched.load(ordering: .relaxed)
-    }
-
-    func clearOutputClipLatch() {
-        renderContext.outputClipLatched.store(false, ordering: .relaxed)
-    }
+    func latestOutputPeakLinear() -> Float { Float(bitPattern: renderContext.outputPeakBits.load(ordering: .relaxed)) }
+    func outputClipLatched() -> Bool { renderContext.outputClipLatched.load(ordering: .relaxed) }
+    func clearOutputClipLatch() { renderContext.outputClipLatched.store(false, ordering: .relaxed) }
 
     func inputActivity() -> AudioInputActivity {
         AudioInputActivity(
@@ -159,6 +146,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     init() {
         let connector = VirtualMicSinkConnector()
         self.virtualMic = connector
+        controlQueue.setSpecific(key: controlQueueKey, value: ())
         connector.onStatusChange = { [weak self] status in
             self?.onVirtualMicStatusChange?(status)
         }
@@ -166,20 +154,26 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     }
 
     deinit {
-        controlQueue.sync { self.stopOnQueue() }
+        if DispatchQueue.getSpecific(key: controlQueueKey) != nil {
+            stopOnQueue()
+        } else {
+            controlQueue.sync { self.stopOnQueue() }
+        }
     }
 
     // MARK: - AudioEngineProtocol
 
     func start() {
-        controlQueue.async {
+        controlQueue.async { [weak self] in
+            guard let self else { return }
             self.wantsRunning = true
             self.startOnQueue()
         }
     }
 
     func stop() {
-        controlQueue.async {
+        controlQueue.async { [weak self] in
+            guard let self else { return }
             self.wantsRunning = false
             self.stopOnQueue()
         }
@@ -208,7 +202,8 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     }
 
     func loadProfile(_ profile: EQProfile) {
-        controlQueue.async {
+        controlQueue.async { [weak self] in
+            guard let self else { return }
             self.currentBands = profile.bands
             let applied = self.eq.apply(bands: profile.bands, sampleRate: self.currentSampleRate)
             let rate = self.currentSampleRate
@@ -217,8 +212,8 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     }
 
     func selectInputDevice(uid: String?) {
-        controlQueue.async {
-            guard self.selectedInputUID != uid else { return }
+        controlQueue.async { [weak self] in
+            guard let self, self.selectedInputUID != uid else { return }
             self.selectedInputUID = uid
             self.deviceLogger.info("Input device selection changed to \(uid ?? "system default", privacy: .public)")
             if self.wantsRunning {
@@ -231,6 +226,10 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     func setInputChannelMode(_ mode: InputChannelMode) {
         renderContext.channelModeBits.store(mode.rawValueUInt32, ordering: .relaxed)
         logger.info("Input channel mode: \(mode.displayName, privacy: .public)")
+    }
+
+    func setVirtualMicChannelMode(_ mode: VirtualMicChannelMode) {
+        controlQueue.async { [weak self] in self?.virtualMic.setChannelMode(mode) }
     }
 
     // MARK: - Start / Stop (controlQueue only)
@@ -311,7 +310,10 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
             installDeviceListeners(inputDeviceID: inputID)
             disarmStartWatchdog()
             state = .running
-            logger.info("Engine running: \(inputName, privacy: .public) → EQ → virtual mic sink")
+            let sinkSummary = wantVirtualMicWriter
+                ? "virtual mic sink"
+                : "local EQ only (rate unsupported by virtual mic)"
+            logger.info("Engine running: \(inputName, privacy: .public) → EQ → \(sinkSummary, privacy: .public)")
         } catch {
             disarmStartWatchdog()
             logger.error("Engine start failed: \(error.localizedDescription, privacy: .public)")
@@ -342,6 +344,8 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     }
 
     private func stopOnQueue() {
+        cancelPendingRestart()
+        disarmStartWatchdog()
         removeDeviceListeners()
 
         if let procID = ioProcID, currentInputDeviceID != kAudioObjectUnknown {
@@ -378,7 +382,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
         eq: RealtimeParametricEQ,
         limiter: SafetyLimiter,
         analyzer: SpectrumAnalyzer,
-        sink: VirtualMicSink
+        sink: SonarVoice.VirtualMicSink
     ) -> AudioDeviceIOBlock {
         return { _, inInputData, _, _, _ in
             let inABL = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inInputData))
@@ -588,15 +592,25 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
 
     private func scheduleRestart(reason: String) {
         guard !pendingRestart else { return }
+        pendingRestartItem?.cancel()
         pendingRestart = true
         deviceLogger.info("Engine restart scheduled (\(reason, privacy: .public))")
-        controlQueue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+        let item = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.pendingRestart = false
+            self.pendingRestartItem = nil
             guard self.wantsRunning else { return }
             self.stopOnQueue()
             self.startOnQueue()
         }
+        pendingRestartItem = item
+        controlQueue.asyncAfter(deadline: .now() + 0.3, execute: item)
+    }
+
+    private func cancelPendingRestart() {
+        pendingRestartItem?.cancel()
+        pendingRestartItem = nil
+        pendingRestart = false
     }
 
     // MARK: - Helpers (controlQueue)

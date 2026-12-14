@@ -1,4 +1,5 @@
 import XCTest
+import SonarVoiceShared
 @testable import SonarVoice
 
 final class InputChannelSelectorTests: XCTestCase {
@@ -269,6 +270,7 @@ private final class BindingMockEngine: AudioEngineProtocol {
     func loadProfile(_ profile: EQProfile) {}
     func selectInputDevice(uid: String?) { selectedUIDs.append(uid) }
     func setInputChannelMode(_ mode: InputChannelMode) {}
+    func setVirtualMicChannelMode(_ mode: VirtualMicChannelMode) {}
     func latestInputPeakLinear() -> Float { 0 }
     func inputClipLatched() -> Bool { false }
     func clearInputClipLatch() {}

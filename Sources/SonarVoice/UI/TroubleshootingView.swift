@@ -25,7 +25,7 @@ struct TroubleshootingView: View {
                 + "SonarVoice cannot undo analog clipping."),
         Item(symptom: "EQ doesn't seem to change the sound",
              advice: "Check Bypass is off, the active profile has bands, and Zoom/Meet/Discord is "
-                + "set to SonarVoice Mic (after the driver lands). The Post spectrum trace should follow your curve."),
+                + "set to SonarVoice Mic. The Post spectrum trace should follow your curve."),
         Item(symptom: "Audio glitch when switching devices",
              advice: "A brief gap during a device switch is expected — the capture path is rebuilt "
                 + "for the new device (with a fade, not a click). If audio doesn't come back, use Reset Audio Engine."),

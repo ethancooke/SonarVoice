@@ -19,17 +19,23 @@ cd "$ROOT"
 
 bash Scripts/release.sh
 
+PKG=$(ls build/release/SonarVoice-*.pkg)
+PKG_SHA=$(ls build/release/SonarVoice-*.pkg.sha256)
+DMG=$(ls build/release/SonarVoice-*.dmg)
+DMG_SHA=$(ls build/release/SonarVoice-*.dmg.sha256)
 ZIP=$(ls build/release/SonarVoice-*.zip)
-SHA=$(ls build/release/SonarVoice-*.zip.sha256)
+ZIP_SHA=$(ls build/release/SonarVoice-*.zip.sha256)
 
 git tag -f "$TAG"
 git push origin "HEAD:main" "refs/tags/$TAG"
 
-gh release create "$TAG" "$ZIP" "$SHA" \
+gh release create "$TAG" "$PKG" "$PKG_SHA" "$DMG" "$DMG_SHA" "$ZIP" "$ZIP_SHA" \
   --draft --title "SonarVoice $TAG" \
   --notes "Draft — fill in from Documentation/RELEASE_NOTES_TEMPLATE.md before publishing.
 
-**Requirements**: macOS 14.2+, Apple Silicon (M1 or newer). Grant \"System Audio Recording\" when prompted on first engine start."
+**Install:** Double-click \`$(basename "$PKG")\` to install SonarVoice and the SonarVoice Mic driver in one step.
+
+**Requirements**: macOS 14.2+, Apple Silicon (M1 or newer). Grant \"Microphone\" access when prompted on first engine start."
 
 echo ""
 echo "Draft release created: review and publish at:"

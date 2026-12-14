@@ -1,5 +1,6 @@
 import SwiftUI
 import Observation
+import SonarVoiceShared
 import os.log
 
 /// Central observable application state.
@@ -11,6 +12,8 @@ final class AppModel {
     var isBypassed: Bool = false
     var engineState: AudioEngineState = .idle
     var virtualMicStatus: VirtualMicSinkStatus = .idle
+    var driverInstallState: DriverInstallState = DriverInstallChecker.inspect()
+    var driverInstallError: String?
     var showingShortcutsHelp: Bool = false
     var showingWelcome: Bool = false
     var showingTroubleshooting: Bool = false
@@ -44,11 +47,20 @@ final class AppModel {
         didSet {
             guard oldValue != limiterEnabled else { return }
             audioEngine.setLimiterEnabled(limiterEnabled)
-            UserDefaults.standard.set(limiterEnabled, forKey: Self.limiterEnabledKey)
+            userDefaults.set(limiterEnabled, forKey: Self.limiterEnabledKey)
+        }
+    }
+
+    var virtualMicChannelMode: VirtualMicChannelMode = .stereoDup {
+        didSet {
+            guard oldValue != virtualMicChannelMode else { return }
+            audioEngine.setVirtualMicChannelMode(virtualMicChannelMode)
+            userDefaults.set(Int(virtualMicChannelMode.rawValue), forKey: Self.virtualMicChannelModeKey)
         }
     }
 
     private static let limiterEnabledKey = "limiterEnabled"
+    private static let virtualMicChannelModeKey = "virtualMicChannelMode"
 
     // MARK: - Dual meters (input pre-EQ, output post-EQ/pre-sink)
 
@@ -146,6 +158,7 @@ final class AppModel {
 
     private(set) var audioEngine: AudioEngineProtocol
     private(set) var profileManager: ProfileManager
+    @ObservationIgnored private let userDefaults: UserDefaults
     @ObservationIgnored private var micBindingStore: MicBindingStore?
     @ObservationIgnored private var micBindings: [String: MicBinding] = [:]
     @ObservationIgnored private let deviceCatalog: InputDeviceCatalog
@@ -155,14 +168,21 @@ final class AppModel {
     init(audioEngine: AudioEngineProtocol = SonarVoiceAudioEngine(),
          profileManager: ProfileManager? = nil,
          micBindingStore: MicBindingStore? = nil,
-         deviceCatalog: InputDeviceCatalog = .live) {
+         deviceCatalog: InputDeviceCatalog = .live,
+         userDefaults: UserDefaults = .standard) {
         self.audioEngine = audioEngine
         self.deviceCatalog = deviceCatalog
+        self.userDefaults = userDefaults
         self.profileManager = profileManager ?? ProfileManager(store: try? ProfileStore())
-        if UserDefaults.standard.object(forKey: Self.limiterEnabledKey) != nil {
-            self.limiterEnabled = UserDefaults.standard.bool(forKey: Self.limiterEnabledKey)
+        if userDefaults.object(forKey: Self.limiterEnabledKey) != nil {
+            self._limiterEnabled = userDefaults.bool(forKey: Self.limiterEnabledKey)
         }
         self.audioEngine.setLimiterEnabled(self.limiterEnabled)
+        if let raw = userDefaults.object(forKey: Self.virtualMicChannelModeKey) as? NSNumber,
+           let mode = VirtualMicChannelMode(rawValue: raw.uint32Value) {
+            self._virtualMicChannelMode = mode
+        }
+        self.audioEngine.setVirtualMicChannelMode(self.virtualMicChannelMode)
 
         self.micBindingStore = micBindingStore ?? (try? MicBindingStore())
         if let store = self.micBindingStore {
@@ -235,6 +255,9 @@ final class AppModel {
             deviceCatalog.observeDefaultInput { [weak self] in
                 MainActor.assumeIsolated { self?.applyCapturedDevice() }
             },
+            NotificationObserverToken(name: NSApplication.didBecomeActiveNotification) { [weak self] in
+                self?.refreshDriverInstallState()
+            },
         ]
 
         if let active = self.profileManager.activeProfile {
@@ -273,6 +296,7 @@ final class AppModel {
 
     private func applyCapturedDevice() {
         refreshInputDevices()
+        refreshDriverInstallState()
         let engineUID = selectedInput.explicitUID(in: inputDevices)
         let liveUID = selectedInput.liveUID(devices: inputDevices, defaultUID: deviceCatalog.defaultUID())
         if engineUID != appliedEngineUID {
@@ -400,24 +424,13 @@ final class AppModel {
     }
 
     var profileSaveError: String? { profileManager.lastSaveError }
-
-    func clearProfileSaveError() {
-        profileManager.clearSaveError()
-    }
+    func clearProfileSaveError() { profileManager.clearSaveError() }
 
     private(set) var micBindingSaveError: String?
+    func clearMicBindingSaveError() { micBindingSaveError = nil }
 
-    func clearMicBindingSaveError() {
-        micBindingSaveError = nil
-    }
-
-    func startEngine() {
-        audioEngine.start()
-    }
-
-    func stopEngine() {
-        audioEngine.stop()
-    }
+    func startEngine() { audioEngine.start() }
+    func stopEngine() { audioEngine.stop() }
 
     func clearInputClipIndicator() {
         var reading = meterReading(

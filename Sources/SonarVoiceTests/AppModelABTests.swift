@@ -1,4 +1,5 @@
 import XCTest
+import SonarVoiceShared
 @testable import SonarVoice
 
 /// Regression tests for the A/B comparison slots, which previously held stale
@@ -109,6 +110,37 @@ final class AppModelABTests: XCTestCase {
         XCTAssertEqual(model.preampDB, -4.0, accuracy: 0.001)
         XCTAssertEqual(model.currentProfile.preamp, -4.0, accuracy: 0.001)
     }
+
+    func testVirtualMicChannelModePersistsAndForwardsToEngine() throws {
+        let store = try ProfileStore(directory: tempDirectory, defaults: defaults)
+        let engine = MockAudioEngine()
+        let model = AppModel(
+            audioEngine: engine,
+            profileManager: ProfileManager(store: store),
+            userDefaults: defaults)
+
+        XCTAssertEqual(model.virtualMicChannelMode, .stereoDup)
+        XCTAssertEqual(engine.virtualMicChannelModes, [.stereoDup])
+
+        model.virtualMicChannelMode = .mono
+        XCTAssertEqual(engine.virtualMicChannelModes, [.stereoDup, .mono])
+
+        // Re-setting the same value is a no-op.
+        model.virtualMicChannelMode = .mono
+        XCTAssertEqual(engine.virtualMicChannelModes, [.stereoDup, .mono])
+
+        // Persisted across relaunch (new AppModel reading same UserDefaults).
+        let relaunchedEngine = MockAudioEngine()
+        let relaunched = AppModel(
+            audioEngine: relaunchedEngine,
+            profileManager: ProfileManager(store: store),
+            userDefaults: defaults)
+        XCTAssertEqual(relaunched.virtualMicChannelMode, .mono)
+        XCTAssertEqual(relaunchedEngine.virtualMicChannelModes, [.mono])
+
+        relaunched.virtualMicChannelMode = .stereoDup
+        XCTAssertEqual(relaunchedEngine.virtualMicChannelModes, [.mono, .stereoDup])
+    }
 }
 
 /// Minimal no-op engine so AppModel can be exercised without Core Audio.
@@ -119,6 +151,7 @@ private final class MockAudioEngine: AudioEngineProtocol {
     var onVirtualMicStatusChange: ((VirtualMicSinkStatus) -> Void)?
     var onSpectrum: (([Float], [Float]) -> Void)?
     private(set) var loadedProfile: EQProfile?
+    private(set) var virtualMicChannelModes: [VirtualMicChannelMode] = []
     func setSpectrumEnabled(_ enabled: Bool) {}
     func start() {}
     func stop() {}
@@ -129,6 +162,7 @@ private final class MockAudioEngine: AudioEngineProtocol {
     func loadProfile(_ profile: EQProfile) { loadedProfile = profile }
     func selectInputDevice(uid: String?) {}
     func setInputChannelMode(_ mode: InputChannelMode) {}
+    func setVirtualMicChannelMode(_ mode: VirtualMicChannelMode) { virtualMicChannelModes.append(mode) }
     private(set) var mockPeak: Float = 0
     private(set) var mockClip = false
     func latestInputPeakLinear() -> Float { mockPeak }

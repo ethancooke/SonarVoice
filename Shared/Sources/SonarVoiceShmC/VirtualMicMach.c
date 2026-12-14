@@ -2,6 +2,7 @@
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
+#include <dlfcn.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <servers/bootstrap.h>
@@ -125,6 +126,60 @@ static void sv_cfstring_copy(CFStringRef string, char *buf, size_t buf_len) {
     }
 }
 
+int sv_image_signing_info(const char *path, int *out_adhoc, char *out_team, size_t out_team_len) {
+    if (out_adhoc != NULL) {
+        *out_adhoc = 0;
+    }
+    if (out_team != NULL && out_team_len > 0) {
+        out_team[0] = '\0';
+    }
+
+    const char *image_path = path;
+    Dl_info dli;
+    if (image_path == NULL) {
+        memset(&dli, 0, sizeof(dli));
+        if (dladdr((const void *)&sv_image_signing_info, &dli) == 0 ||
+            dli.dli_fname == NULL || dli.dli_fname[0] == '\0') {
+            return 0;
+        }
+        image_path = dli.dli_fname;
+    }
+
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        kCFAllocatorDefault, (const UInt8 *)image_path, (CFIndex)strlen(image_path), false);
+    if (url == NULL) {
+        return 0;
+    }
+
+    SecStaticCodeRef staticCode = NULL;
+    OSStatus cst = SecStaticCodeCreateWithPath(url, kSecCSDefaultFlags, &staticCode);
+    CFRelease(url);
+    if (cst != errSecSuccess || staticCode == NULL) {
+        return 0;
+    }
+
+    CFDictionaryRef info = NULL;
+    OSStatus ist = SecCodeCopySigningInformation(staticCode, kSecCSSigningInformation, &info);
+    CFRelease(staticCode);
+    if (ist != errSecSuccess || info == NULL) {
+        return 0;
+    }
+
+    uint32_t flags = 0;
+    CFNumberRef flagsNum = (CFNumberRef)CFDictionaryGetValue(info, kSecCodeInfoFlags);
+    if (flagsNum != NULL) {
+        CFNumberGetValue(flagsNum, kCFNumberSInt32Type, &flags);
+    }
+    if (out_adhoc != NULL) {
+        *out_adhoc = ((flags & (uint32_t)kSecCodeSignatureAdhoc) != 0) ? 1 : 0;
+    }
+    if (out_team != NULL && out_team_len > 0) {
+        sv_cfstring_copy((CFStringRef)CFDictionaryGetValue(info, kSecCodeInfoTeamIdentifier), out_team, out_team_len);
+    }
+    CFRelease(info);
+    return 1;
+}
+
 static bool sv_sender_allowed(audit_token_t token) {
     CFDataRef auditData = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)&token, (CFIndex)sizeof(token));
     if (auditData == NULL) {
@@ -147,17 +202,13 @@ static bool sv_sender_allowed(audit_token_t token) {
         return false;
     }
 
-    SecCodeRef self = NULL;
-    OSStatus sst = SecCodeCopySelf(kSecCSDefaultFlags, &self);
-    if (sst != errSecSuccess || self == NULL) {
-        CFRelease(guest);
-        return false;
-    }
-
-    CFDictionaryRef selfInfo = NULL;
-    OSStatus infost = SecCodeCopySigningInformation(self, kSecCSSigningInformation, &selfInfo);
-    CFRelease(self);
-    if (infost != errSecSuccess || selfInfo == NULL) {
+    int adhoc = 0;
+    char selfTeam[64] = {0};
+    // Inspect the driver bundle's own Mach-O image via dladdr rather than
+    // SecCodeCopySelf(): inside Core Audio's out-of-process driver host,
+    // SecCodeCopySelf() inspects Apple's helper binary (non-adhoc, no Team ID),
+    // which would deny every client.
+    if (!sv_image_signing_info(NULL, &adhoc, selfTeam, sizeof(selfTeam))) {
         CFRelease(guest);
         return false;
     }
@@ -166,21 +217,9 @@ static bool sv_sender_allowed(audit_token_t token) {
     SecCodeCopySigningInformation(guest, kSecCSSigningInformation, &guestInfo);
     CFRelease(guest);
 
-    uint32_t flags = 0;
-    CFNumberRef flagsNum = (CFNumberRef)CFDictionaryGetValue(selfInfo, kSecCodeInfoFlags);
-    if (flagsNum != NULL) {
-        CFNumberGetValue(flagsNum, kCFNumberSInt32Type, &flags);
-    }
-    const int adhoc = ((flags & (uint32_t)kSecCodeSignatureAdhoc) != 0) ? 1 : 0;
-
-    char selfTeam[64] = {0};
     char guestTeam[64] = {0};
-    sv_cfstring_copy((CFStringRef)CFDictionaryGetValue(selfInfo, kSecCodeInfoTeamIdentifier), selfTeam, sizeof(selfTeam));
     if (guestInfo != NULL) {
         sv_cfstring_copy((CFStringRef)CFDictionaryGetValue(guestInfo, kSecCodeInfoTeamIdentifier), guestTeam, sizeof(guestTeam));
-    }
-    CFRelease(selfInfo);
-    if (guestInfo != NULL) {
         CFRelease(guestInfo);
     }
 
@@ -436,6 +475,10 @@ int sv_mach_client_map(const char *name,
     unsigned int entry = reply.memory_object.name;
     uint64_t size = reply.byte_count;
     if (entry == MACH_PORT_NULL || size == 0) {
+        if (entry != MACH_PORT_NULL) {
+            mach_port_deallocate(mach_task_self(), entry);
+        }
+        sv_session_port_destroy(session_recv);
         return KERN_FAILURE;
     }
 
