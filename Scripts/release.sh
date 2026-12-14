@@ -41,6 +41,17 @@ elif [[ -n "${NOTARY_APPLE_ID:-}" && -n "${NOTARY_TEAM_ID:-}" && -n "${NOTARY_PA
   NOTARIZE="password"
 fi
 
+if [[ -n "$NOTARIZE" ]]; then
+  if [[ "$SIGN_IDENTITY" == "-" ]]; then
+    echo "ERROR: notarization requires SIGN_IDENTITY=\"Developer ID Application: ...\", not ad-hoc." >&2
+    exit 1
+  fi
+  if [[ -z "$INSTALLER_SIGN_IDENTITY" ]]; then
+    echo "ERROR: notarization requires INSTALLER_SIGN_IDENTITY=\"Developer ID Installer: ...\" so the all-in-one and embedded .pkg installers are signed and notarized." >&2
+    exit 1
+  fi
+fi
+
 # Submit a container (.zip, .pkg, or .dmg) to the notary service and wait.
 # Guard against hung upload/TLS sockets (notarytool's own --timeout only bounds
 # post-upload polling) by enforcing a wall-clock alarm directly on the resolved
@@ -107,6 +118,7 @@ xcodebuild -project SonarVoice.xcodeproj -scheme SonarVoice \
 
 cp -R "$ARCHIVE/Products/Applications/SonarVoice.app" "$APP"
 VERSION=$(defaults read "$APP/Contents/Info.plist" CFBundleShortVersionString)
+BUILD=$(defaults read "$APP/Contents/Info.plist" CFBundleVersion)
 
 INSTALLER_PKG="$OUT/SonarVoice-$VERSION.pkg"
 DMG="$OUT/SonarVoice-$VERSION.dmg"
@@ -142,6 +154,11 @@ rm -rf "$DRIVER"
 cp -R "$BUILT_DRIVER" "$DRIVER"
 rm -rf "$DRIVER_DERIVED"
 
+# Keep the HAL driver plist version locked to the app version before signing so
+# in-app version checks never report a newly installed driver as outdated.
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$DRIVER/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" "$DRIVER/Contents/Info.plist"
+
 xattr -cr "$DRIVER"
 
 echo "==> Sign HAL driver (identity: $SIGN_IDENTITY)"
@@ -164,17 +181,10 @@ PKG_OUT="$DRIVER_COMPONENT_PKG" \
 INSTALLER_SIGN_IDENTITY="$INSTALLER_SIGN_IDENTITY" \
 bash "$ROOT/Scripts/build-driver-pkg.sh"
 
-if [[ -n "$NOTARIZE" && -n "$INSTALLER_SIGN_IDENTITY" ]]; then
+if [[ -n "$NOTARIZE" ]]; then
   echo "==> Notarize embedded driver component pkg ($NOTARIZE credentials)"
   notarize_submit "$DRIVER_COMPONENT_PKG"
   xcrun stapler staple "$DRIVER_COMPONENT_PKG"
-elif [[ -n "$NOTARIZE" && -z "$INSTALLER_SIGN_IDENTITY" ]]; then
-  echo "==> Notarize HAL driver bundle ($NOTARIZE credentials; INSTALLER_SIGN_IDENTITY not set)"
-  DRIVERZIP="$OUT/_driver_for_notary.zip"
-  ditto -c -k --keepParent "$DRIVER" "$DRIVERZIP"
-  notarize_submit "$DRIVERZIP"
-  rm -f "$DRIVERZIP"
-  echo "WARNING: INSTALLER_SIGN_IDENTITY is not set — .pkg installers will be unsigned and cannot be notarized/stapled." >&2
 fi
 
 # --- 2. Embed self-healing driver installer inside SonarVoice.app, then sign --

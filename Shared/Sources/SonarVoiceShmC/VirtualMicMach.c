@@ -7,6 +7,7 @@
 #include <mach/mach_vm.h>
 #include <servers/bootstrap.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -126,6 +127,47 @@ static void sv_cfstring_copy(CFStringRef string, char *buf, size_t buf_len) {
     }
 }
 
+static bool sv_is_valid_team_id(const char *team) {
+    if (team == NULL || team[0] == '\0') {
+        return false;
+    }
+    size_t len = 0;
+    for (; team[len] != '\0'; len++) {
+        unsigned char c = (unsigned char)team[len];
+        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+        if (!ok || len >= 32) {
+            return false;
+        }
+    }
+    return len > 0;
+}
+
+static bool sv_verify_guest_apple_team(SecCodeRef guest, const char *team) {
+    if (guest == NULL || !sv_is_valid_team_id(team)) {
+        return false;
+    }
+    char reqBuf[128] = {0};
+    int written = snprintf(
+        reqBuf, sizeof(reqBuf),
+        "anchor apple generic and certificate leaf[subject.OU] = \"%s\"", team);
+    if (written <= 0 || (size_t)written >= sizeof(reqBuf)) {
+        return false;
+    }
+    CFStringRef reqStr = CFStringCreateWithCString(kCFAllocatorDefault, reqBuf, kCFStringEncodingUTF8);
+    if (reqStr == NULL) {
+        return false;
+    }
+    SecRequirementRef req = NULL;
+    OSStatus rst = SecRequirementCreateWithString(reqStr, kSecCSDefaultFlags, &req);
+    CFRelease(reqStr);
+    if (rst != errSecSuccess || req == NULL) {
+        return false;
+    }
+    OSStatus vst = SecCodeCheckValidity(guest, kSecCSDefaultFlags, req);
+    CFRelease(req);
+    return vst == errSecSuccess;
+}
+
 int sv_image_signing_info(const char *path, int *out_adhoc, char *out_team, size_t out_team_len) {
     if (out_adhoc != NULL) {
         *out_adhoc = 0;
@@ -160,18 +202,29 @@ int sv_image_signing_info(const char *path, int *out_adhoc, char *out_team, size
 
     CFDictionaryRef info = NULL;
     OSStatus ist = SecCodeCopySigningInformation(staticCode, kSecCSSigningInformation, &info);
-    CFRelease(staticCode);
     if (ist != errSecSuccess || info == NULL) {
+        CFRelease(staticCode);
         return 0;
     }
 
-    uint32_t flags = 0;
-    CFNumberRef flagsNum = (CFNumberRef)CFDictionaryGetValue(info, kSecCodeInfoFlags);
-    if (flagsNum != NULL) {
-        CFNumberGetValue(flagsNum, kCFNumberSInt32Type, &flags);
+    int64_t flags = 0;
+    CFTypeRef flagsVal = CFDictionaryGetValue(info, kSecCodeInfoFlags);
+    if (flagsVal != NULL && CFGetTypeID(flagsVal) == CFNumberGetTypeID()) {
+        CFNumberGetValue((CFNumberRef)flagsVal, kCFNumberSInt64Type, &flags);
     }
+    const int adhoc = (((uint64_t)flags & (uint64_t)kSecCodeSignatureAdhoc) != 0) ? 1 : 0;
+
+    // For non-adhoc (Developer ID) builds, verify the static code signature
+    // before trusting its Team ID metadata.
+    if (!adhoc && SecStaticCodeCheckValidity(staticCode, kSecCSDefaultFlags, NULL) != errSecSuccess) {
+        CFRelease(info);
+        CFRelease(staticCode);
+        return 0;
+    }
+    CFRelease(staticCode);
+
     if (out_adhoc != NULL) {
-        *out_adhoc = ((flags & (uint32_t)kSecCodeSignatureAdhoc) != 0) ? 1 : 0;
+        *out_adhoc = adhoc;
     }
     if (out_team != NULL && out_team_len > 0) {
         sv_cfstring_copy((CFStringRef)CFDictionaryGetValue(info, kSecCodeInfoTeamIdentifier), out_team, out_team_len);
@@ -213,6 +266,19 @@ static bool sv_sender_allowed(audit_token_t token) {
         return false;
     }
 
+    if (adhoc) {
+        CFRelease(guest);
+        return sv_team_id_policy(1, 1, NULL, NULL) != 0;
+    }
+
+    // For signed releases, cryptographically verify the guest against the Apple
+    // Developer ID anchor and our own Team ID rather than trusting unvalidated
+    // CodeDirectory metadata.
+    if (!sv_verify_guest_apple_team(guest, selfTeam)) {
+        CFRelease(guest);
+        return false;
+    }
+
     CFDictionaryRef guestInfo = NULL;
     SecCodeCopySigningInformation(guest, kSecCSSigningInformation, &guestInfo);
     CFRelease(guest);
@@ -225,7 +291,7 @@ static bool sv_sender_allowed(audit_token_t token) {
 
     const char *selfPtr = (selfTeam[0] == '\0') ? NULL : selfTeam;
     const char *guestPtr = (guestTeam[0] == '\0') ? NULL : guestTeam;
-    return sv_team_id_policy(1, adhoc, selfPtr, guestPtr) != 0;
+    return sv_team_id_policy(1, 0, selfPtr, guestPtr) != 0;
 }
 
 int sv_ring_region_allocate(void **out_ptr, uint64_t *out_size, unsigned int *out_memory_entry) {
@@ -319,8 +385,11 @@ static void sv_send_error(mach_port_t reply_port, mach_msg_bits_t remote_bits, i
     reply.header.msgh_local_port = MACH_PORT_NULL;
     reply.header.msgh_id = -1;
     reply.status = status;
-    mach_msg(&reply.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, reply.header.msgh_size, 0,
-             MACH_PORT_NULL, 100, MACH_PORT_NULL);
+    kern_return_t kr = mach_msg(&reply.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, reply.header.msgh_size, 0,
+                                MACH_PORT_NULL, 100, MACH_PORT_NULL);
+    if (kr != KERN_SUCCESS) {
+        mach_msg_destroy(&reply.header);
+    }
 }
 
 int sv_mach_server_handle_one(unsigned int service_port,
@@ -345,7 +414,9 @@ int sv_mach_server_handle_one(unsigned int service_port,
     mach_port_t reply_port = request.header.msgh_remote_port;
     mach_port_t session = MACH_PORT_NULL;
     if ((request.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 &&
-        request.body.msgh_descriptor_count >= 1) {
+        request.body.msgh_descriptor_count >= 1 &&
+        request.session.type == MACH_MSG_PORT_DESCRIPTOR &&
+        request.session.disposition == MACH_MSG_TYPE_PORT_SEND) {
         session = request.session.name;
     }
     if (request.header.msgh_id != SV_MACH_GET_RING) {
@@ -388,8 +459,12 @@ int sv_mach_server_handle_one(unsigned int service_port,
     reply.memory_object.disposition = MACH_MSG_TYPE_COPY_SEND;
     reply.memory_object.type = MACH_MSG_PORT_DESCRIPTOR;
     reply.byte_count = byte_count;
-    return mach_msg(&reply.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, reply.header.msgh_size, 0,
-                    MACH_PORT_NULL, 100, MACH_PORT_NULL);
+    kern_return_t send_kr = mach_msg(&reply.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, reply.header.msgh_size, 0,
+                                     MACH_PORT_NULL, 100, MACH_PORT_NULL);
+    if (send_kr != KERN_SUCCESS) {
+        mach_msg_destroy(&reply.header);
+    }
+    return send_kr;
 }
 
 int sv_mach_client_map(const char *name,

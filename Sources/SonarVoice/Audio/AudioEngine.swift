@@ -46,6 +46,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     // MARK: - Core Audio objects (touched only on controlQueue)
 
     private var ioProcID: AudioDeviceIOProcID?
+    private var ioProcStarted = false
     private var currentInputDeviceID = AudioObjectID(kAudioObjectUnknown)
     private var selectedInputUID: String?
     private var pendingRestart = false
@@ -295,6 +296,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
                 throw AudioEngineError.coreAudio("AudioDeviceCreateIOProcIDWithBlock", -1)
             }
             ioProcID = procID
+            currentInputDeviceID = inputID
             AudioDeviceUtils.restrictIOProcToInputStreams(deviceID: inputID, procID: procID)
             eq.setIOConsumerActive(true)
             wantVirtualMicWriter = AudioDeviceUtils.isVirtualMicCompatibleSampleRate(inputRate)
@@ -305,8 +307,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
                     "input is \(Int(inputRate.rounded())) Hz; SonarVoice Mic only supports 44.1 / 48 kHz"))
             }
             try check(AudioDeviceStart(inputID, procID), "AudioDeviceStart")
-
-            currentInputDeviceID = inputID
+            ioProcStarted = true
             installDeviceListeners(inputDeviceID: inputID)
             disarmStartWatchdog()
             state = .running
@@ -349,16 +350,19 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
         removeDeviceListeners()
 
         if let procID = ioProcID, currentInputDeviceID != kAudioObjectUnknown {
-            renderContext.fadeOut.store(true, ordering: .relaxed)
-            usleep(40_000)
+            if ioProcStarted {
+                renderContext.fadeOut.store(true, ordering: .relaxed)
+                usleep(40_000)
 
-            var status = AudioDeviceStop(currentInputDeviceID, procID)
-            if status != noErr { logger.error("AudioDeviceStop failed (OSStatus: \(status))") }
-            status = AudioDeviceDestroyIOProcID(currentInputDeviceID, procID)
-            if status != noErr { logger.error("AudioDeviceDestroyIOProcID failed (OSStatus: \(status))") }
+                let stopStatus = AudioDeviceStop(currentInputDeviceID, procID)
+                if stopStatus != noErr { logger.error("AudioDeviceStop failed (OSStatus: \(stopStatus))") }
+            }
+            let destroyStatus = AudioDeviceDestroyIOProcID(currentInputDeviceID, procID)
+            if destroyStatus != noErr { logger.error("AudioDeviceDestroyIOProcID failed (OSStatus: \(destroyStatus))") }
         }
         eq.setIOConsumerActive(false)
         ioProcID = nil
+        ioProcStarted = false
         currentInputDeviceID = kAudioObjectUnknown
         cancelSinkReconnect()
         wantVirtualMicWriter = false

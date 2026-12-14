@@ -120,12 +120,11 @@ When importing a combined `.p12` in CI, resolve both identities from the
 temporary keychain:
 - `SIGN_IDENTITY`: `Developer ID Application: …`
 - `INSTALLER_SIGN_IDENTITY`: `Developer ID Installer: …` (also grant
-  `-T /usr/bin/pkgbuild` when importing the installer cert into the keychain)
+  `-T /usr/bin/pkgbuild -T /usr/bin/productbuild` when importing the installer
+  cert into the keychain)
 
-If `INSTALLER_SIGN_IDENTITY` is omitted while notarization is enabled,
-`Scripts/release.sh` still notarizes `SonarVoice.app`, `SonarVoice.driver`
-(via zip), and the `.dmg`, and prints a warning that `SonarVoice-Driver-<v>.pkg`
-could not be installer-signed or notarized directly.
+When notarization is enabled, `INSTALLER_SIGN_IDENTITY` is required — `Scripts/release.sh`
+fails closed rather than embedding or shipping unsigned `.pkg` installers.
 
 ## 3. What notarization actually checks (and our status)
 
@@ -134,9 +133,9 @@ Apple's automated scan requires — all satisfied by the pipeline:
 | Requirement | Status |
 |---|---|
 | Valid `Developer ID Application` signature (`SonarVoice.app`, `SonarVoice.driver`, `.dmg`) | supplied by `SIGN_IDENTITY` |
-| Valid `Developer ID Installer` signature (`SonarVoice-Driver-<v>.pkg`) | supplied by `INSTALLER_SIGN_IDENTITY` |
+| Valid `Developer ID Installer` signature (`SonarVoice-<v>.pkg` and embedded `SonarVoice-Driver.pkg`) | supplied by `INSTALLER_SIGN_IDENTITY` |
 | **Hardened runtime** | ✅ `--options runtime` on both app and HAL driver |
-| **Secure timestamp** | ✅ `--timestamp` (auto-added for real identities on `codesign` and `pkgbuild`) |
+| **Secure timestamp** | ✅ `--timestamp` (auto-added for real identities on `codesign`, `pkgbuild`, and `productbuild`) |
 | No `get-task-allow` debug entitlement | ✅ verified absent in Release archives |
 | No AppSandbox provenance xattrs | ✅ `xattr -cr` pre-sign + post-sign guard on app and driver |
 | arm64-only (no x86_64 slice) | ✅ verified on both app and HAL driver binaries |

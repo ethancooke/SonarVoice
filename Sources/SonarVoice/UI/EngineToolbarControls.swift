@@ -326,7 +326,7 @@ struct EngineStatusBanner: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
-                            if appModel.hasBundledDriverInstaller && !appModel.driverInstallState.needsInstallOrUpdate {
+                            if canOfferDriverReinstall(for: appModel.virtualMicStatus) {
                                 Spacer(minLength: 8)
                                 Button(appModel.driverInstallState.actionTitle) {
                                     appModel.launchDriverInstaller()
@@ -374,6 +374,15 @@ struct EngineStatusBanner: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(tint.opacity(0.22), lineWidth: 1)
             )
+    }
+
+    private func canOfferDriverReinstall(for status: VirtualMicSinkStatus) -> Bool {
+        guard appModel.hasBundledDriverInstaller,
+              !appModel.driverInstallState.needsInstallOrUpdate,
+              case .unavailable(let reason) = status else {
+            return false
+        }
+        return !reason.contains("only supports 44.1 / 48 kHz")
     }
 
     private func looksLikePermissionFailure(_ reason: String) -> Bool {

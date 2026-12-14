@@ -21,7 +21,7 @@ final class AppModel {
     private static let welcomeSeenKey = "hasSeenWelcome"
 
     func markWelcomeSeen() {
-        UserDefaults.standard.set(true, forKey: Self.welcomeSeenKey)
+        userDefaults.set(true, forKey: Self.welcomeSeenKey)
     }
     var isProcessing: Bool { engineState == .running }
 
@@ -127,15 +127,10 @@ final class AppModel {
 
     private static let visualizationsEnabledKey = "visualizationsEnabled"
 
-    var visualizationsEnabled: Bool = {
-        if UserDefaults.standard.object(forKey: visualizationsEnabledKey) == nil {
-            return true
-        }
-        return UserDefaults.standard.bool(forKey: visualizationsEnabledKey)
-    }() {
+    var visualizationsEnabled: Bool = true {
         didSet {
             guard oldValue != visualizationsEnabled else { return }
-            UserDefaults.standard.set(visualizationsEnabled, forKey: Self.visualizationsEnabledKey)
+            userDefaults.set(visualizationsEnabled, forKey: Self.visualizationsEnabledKey)
             updateSpectrumEnabled()
         }
     }
@@ -174,6 +169,9 @@ final class AppModel {
         self.deviceCatalog = deviceCatalog
         self.userDefaults = userDefaults
         self.profileManager = profileManager ?? ProfileManager(store: try? ProfileStore())
+        if userDefaults.object(forKey: Self.visualizationsEnabledKey) != nil {
+            self.visualizationsEnabled = userDefaults.bool(forKey: Self.visualizationsEnabledKey)
+        }
         if userDefaults.object(forKey: Self.limiterEnabledKey) != nil {
             self._limiterEnabled = userDefaults.bool(forKey: Self.limiterEnabledKey)
         }
@@ -275,7 +273,7 @@ final class AppModel {
             startEngine()
         }
 
-        if !UserDefaults.standard.bool(forKey: Self.welcomeSeenKey),
+        if !userDefaults.bool(forKey: Self.welcomeSeenKey),
            !CommandLine.arguments.contains("--autostart-engine") {
             showingWelcome = true
         }

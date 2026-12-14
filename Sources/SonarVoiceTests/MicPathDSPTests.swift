@@ -1,5 +1,7 @@
 import XCTest
+#if canImport(SonarVoiceShared)
 import SonarVoiceShared
+#endif
 @testable import SonarVoice
 
 final class InputChannelSelectorTests: XCTestCase {

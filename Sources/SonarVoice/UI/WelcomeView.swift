@@ -82,6 +82,12 @@ struct WelcomeView: View {
                 .padding(10)
                 .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
+            if let installError = appModel.driverInstallError {
+                Text(installError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             Divider()
 

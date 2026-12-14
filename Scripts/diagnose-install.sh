@@ -101,12 +101,14 @@ if [[ -f "$DMG" ]]; then
   echo "--- DMG mount test ---"
   MOUNT_OUT="$(hdiutil attach -nobrowse -readonly "$DMG" 2>&1)"
   echo "$MOUNT_OUT"
-  VOL="$(echo "$MOUNT_OUT" | awk '/\/Volumes\// {print $NF; exit}')"
-  if [[ -n "$VOL" && -d "$VOL/SonarVoice.app" ]]; then
-    echo "--- DMG app: spctl ---"
-    spctl -a -vv "$VOL/SonarVoice.app" 2>&1 || true
-    echo "--- DMG app: direct binary (5s timeout) ---"
-    timeout 5 "$VOL/SonarVoice.app/Contents/MacOS/SonarVoice" 2>&1 || echo "(exit $?)"
+  VOL="$(echo "$MOUNT_OUT" | awk -F'\t' '/\/Volumes\// {print $NF; exit}')"
+  if [[ -n "$VOL" && -d "$VOL" ]]; then
+    if [[ -d "$VOL/SonarVoice.app" ]]; then
+      echo "--- DMG app: spctl ---"
+      spctl -a -vv "$VOL/SonarVoice.app" 2>&1 || true
+      echo "--- DMG app: direct binary (5s timeout) ---"
+      timeout 5 "$VOL/SonarVoice.app/Contents/MacOS/SonarVoice" 2>&1 || echo "(exit $?)"
+    fi
     if [[ -f "$VOL/Install SonarVoice.pkg" ]]; then
       echo "--- DMG all-in-one pkg: signature ---"
       pkgutil --check-signature "$VOL/Install SonarVoice.pkg" 2>&1 || true

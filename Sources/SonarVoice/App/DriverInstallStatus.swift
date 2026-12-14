@@ -79,18 +79,36 @@ enum DriverInstallChecker {
         }
     }
 
-    /// Compares dot-separated numeric version strings (e.g. "0.10.0" > "0.2.0", "0.1" == "0.1.0").
+    /// Compares dot-separated numeric version strings (e.g. "0.10.0" > "0.2.0", "0.1" == "0.1.0"),
+    /// stripping `+build` metadata and ordering prereleases (e.g. "0.2.0-beta.1") before final releases ("0.2.0").
     static func compareVersions(_ lhs: String, _ rhs: String) -> ComparisonResult {
-        let left = lhs.split(separator: ".").map { Int($0) ?? 0 }
-        let right = rhs.split(separator: ".").map { Int($0) ?? 0 }
-        let count = max(left.count, right.count)
+        let leftParts = splitVersion(lhs)
+        let rightParts = splitVersion(rhs)
+        let count = max(leftParts.core.count, rightParts.core.count)
         for index in 0..<count {
-            let a = index < left.count ? left[index] : 0
-            let b = index < right.count ? right[index] : 0
+            let a = index < leftParts.core.count ? leftParts.core[index] : 0
+            let b = index < rightParts.core.count ? rightParts.core[index] : 0
             if a < b { return .orderedAscending }
             if a > b { return .orderedDescending }
         }
-        return .orderedSame
+        switch (leftParts.prerelease, rightParts.prerelease) {
+        case (nil, nil):
+            return .orderedSame
+        case (.some, nil):
+            return .orderedAscending
+        case (nil, .some):
+            return .orderedDescending
+        case (.some(let lPre), .some(let rPre)):
+            return lPre.compare(rPre, options: .numeric)
+        }
+    }
+
+    private static func splitVersion(_ raw: String) -> (core: [Int], prerelease: String?) {
+        let withoutBuild = raw.split(separator: "+", maxSplits: 1).first.map(String.init) ?? raw
+        let parts = withoutBuild.split(separator: "-", maxSplits: 1)
+        let core = (parts.first ?? "").split(separator: ".").map { Int($0) ?? 0 }
+        let prerelease = parts.count > 1 ? String(parts[1]) : nil
+        return (core, prerelease)
     }
 
     static func bundledInstallerURL(in bundle: Bundle = .main) -> URL? {

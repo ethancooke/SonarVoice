@@ -152,6 +152,20 @@ final class ArchitectureInvariantTests: XCTestCase {
             projectYML.contains("CFBundleVersion: \"\(buildVersion)\""),
             "Info.plist CFBundleVersion (\(buildVersion)) is out of sync with project.yml — run xcodegen generate."
         )
+
+        let driverPlistURL = Self.repoRoot.appendingPathComponent("Driver/Info.plist")
+        let driverData = try Data(contentsOf: driverPlistURL)
+        let driverPlist = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: driverData, format: nil) as? [String: Any]
+        )
+        XCTAssertEqual(
+            driverPlist["CFBundleShortVersionString"] as? String, shortVersion,
+            "Driver/Info.plist CFBundleShortVersionString must match the app version so updates stay in sync."
+        )
+        XCTAssertEqual(
+            driverPlist["CFBundleVersion"] as? String, buildVersion,
+            "Driver/Info.plist CFBundleVersion must match the app build version."
+        )
     }
 
     // MARK: - Module Boundaries & Banned APIs (D-002, D-004, D-007, Local-only, Permission Guard)

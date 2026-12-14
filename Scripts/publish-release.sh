@@ -19,12 +19,18 @@ cd "$ROOT"
 
 bash Scripts/release.sh
 
-PKG=$(ls build/release/SonarVoice-*.pkg)
-PKG_SHA=$(ls build/release/SonarVoice-*.pkg.sha256)
-DMG=$(ls build/release/SonarVoice-*.dmg)
-DMG_SHA=$(ls build/release/SonarVoice-*.dmg.sha256)
-ZIP=$(ls build/release/SonarVoice-*.zip)
-ZIP_SHA=$(ls build/release/SonarVoice-*.zip.sha256)
+VERSION=$(defaults read build/release/SonarVoice.app/Contents/Info.plist CFBundleShortVersionString)
+if [[ "$TAG" != "v$VERSION" ]]; then
+  echo "ERROR: tag $TAG does not match built app version v$VERSION — bump project.yml + Driver/Info.plist first." >&2
+  exit 1
+fi
+
+PKG="build/release/SonarVoice-${VERSION}.pkg"
+PKG_SHA="${PKG}.sha256"
+DMG="build/release/SonarVoice-${VERSION}.dmg"
+DMG_SHA="${DMG}.sha256"
+ZIP="build/release/SonarVoice-${VERSION}.zip"
+ZIP_SHA="${ZIP}.sha256"
 
 git tag -f "$TAG"
 git push origin "HEAD:main" "refs/tags/$TAG"

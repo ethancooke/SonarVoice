@@ -66,5 +66,9 @@ final class DriverInstallStatusTests: XCTestCase {
         XCTAssertEqual(DriverInstallChecker.compareVersions("0.2.0", "0.10.0"), .orderedAscending)
         XCTAssertEqual(DriverInstallChecker.compareVersions("1.0", "1.0.0"), .orderedSame)
         XCTAssertEqual(DriverInstallChecker.compareVersions("1.2.1", "1.2.0"), .orderedDescending)
+        XCTAssertEqual(DriverInstallChecker.compareVersions("0.2.0-beta.1", "0.2.0"), .orderedAscending)
+        XCTAssertEqual(DriverInstallChecker.compareVersions("0.2.0", "0.2.0-beta.1"), .orderedDescending)
+        XCTAssertEqual(DriverInstallChecker.compareVersions("0.2.1-rc1", "0.2.0"), .orderedDescending)
+        XCTAssertEqual(DriverInstallChecker.compareVersions("0.2.0-beta.2", "0.2.0-beta.10"), .orderedAscending)
     }
 }

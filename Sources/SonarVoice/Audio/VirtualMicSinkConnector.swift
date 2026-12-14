@@ -15,12 +15,13 @@ final class VirtualMicSinkSlot: SonarVoice.VirtualMicSink {
     private var live: SharedMemoryVirtualMicSink?
 
     func publish(_ sink: SharedMemoryVirtualMicSink?) {
-        live = sink
         if let sink {
+            live = sink
             let ptr = Unmanaged.passUnretained(sink).toOpaque()
             bits.store(UInt(bitPattern: Int(bitPattern: ptr)), ordering: .releasing)
         } else {
             bits.store(0, ordering: .releasing)
+            live = nil
         }
     }
 
