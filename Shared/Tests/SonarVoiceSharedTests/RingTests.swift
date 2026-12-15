@@ -85,6 +85,86 @@ final class RingTests: XCTestCase {
         XCTAssertEqual(out, 0.5)
     }
 
+    func testMachServerClientRoundTripAndWriterLease() throws {
+        let region = try AnonymousRingRegion()
+        var serviceRecv: UInt32 = 0
+        var serviceSend: UInt32 = 0
+        XCTAssertEqual(sv_session_port_pair(&serviceRecv, &serviceSend), KERN_SUCCESS)
+        defer {
+            sv_mach_port_release(serviceSend)
+            sv_session_port_destroy(serviceRecv)
+        }
+
+        let memoryEntry = region.memoryEntry
+        let byteCount = UInt64(region.byteCount)
+        let serverDone = expectation(description: "Mach server handles 3 requests")
+        var serverResults: [Int32] = []
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            var writerLease: UInt32 = 0
+            var results: [Int32] = []
+            for _ in 0..<3 {
+                let kr = sv_mach_server_handle_one(serviceRecv, memoryEntry, byteCount, &writerLease)
+                results.append(kr)
+            }
+            if writerLease != 0 {
+                sv_mach_port_release(writerLease)
+            }
+            serverResults = results
+            serverDone.fulfill()
+        }
+
+        // 1. First client maps the ring over Mach IPC and writes a sample that the server view reads.
+        var ptr1: UnsafeMutableRawPointer?
+        var size1: UInt64 = 0
+        var entry1: UInt32 = 0
+        var session1: UInt32 = 0
+        let kr1 = sv_mach_client_map_port(serviceSend, &ptr1, &size1, &entry1, &session1)
+        XCTAssertEqual(kr1, KERN_SUCCESS, "First Mach client connect failed with kern_return_t \(kr1)")
+        XCTAssertNotNil(ptr1)
+        XCTAssertEqual(size1, byteCount)
+        if let mapped = ptr1 {
+            let clientRing = SPSCFloatRing(region: mapped)
+            var sample: Float32 = 0.75
+            clientRing.writeMono(&sample, frameCount: 1)
+            let serverSource = SharedMemoryVirtualMicSource(pointer: region.pointer)
+            var readBack: Float32 = 0
+            XCTAssertEqual(serverSource.ring.readMono(&readBack, frameCount: 1), 1)
+            XCTAssertEqual(readBack, 0.75)
+        }
+
+        // 2. Second client while first holds the lease must be rejected with SV_KERN_WRITER_BUSY.
+        var ptr2: UnsafeMutableRawPointer?
+        var size2: UInt64 = 0
+        var entry2: UInt32 = 0
+        var session2: UInt32 = 0
+        let kr2 = sv_mach_client_map_port(serviceSend, &ptr2, &size2, &entry2, &session2)
+        XCTAssertEqual(kr2, SV_KERN_WRITER_BUSY)
+        XCTAssertNil(ptr2)
+
+        // 3. Release first client lease; third client must succeed.
+        if let mapped = ptr1 {
+            sv_ring_region_deallocate(mapped, size1)
+        }
+        sv_mach_port_release(entry1)
+        sv_session_port_destroy(session1)
+
+        var ptr3: UnsafeMutableRawPointer?
+        var size3: UInt64 = 0
+        var entry3: UInt32 = 0
+        var session3: UInt32 = 0
+        let kr3 = sv_mach_client_map_port(serviceSend, &ptr3, &size3, &entry3, &session3)
+        XCTAssertEqual(kr3, KERN_SUCCESS, "Re-acquire after lease drop failed with \(kr3)")
+        if let mapped = ptr3 {
+            sv_ring_region_deallocate(mapped, size3)
+        }
+        sv_mach_port_release(entry3)
+        sv_session_port_destroy(session3)
+
+        wait(for: [serverDone], timeout: 5.0)
+        XCTAssertEqual(serverResults, [KERN_SUCCESS, SV_KERN_WRITER_BUSY, KERN_SUCCESS])
+    }
+
     func testConnectThrowsWithoutHALService() {
         let missing = "com.sonarvoice.VirtualMic.missing.\(ProcessInfo.processInfo.processIdentifier)"
         XCTAssertThrowsError(try MachRingClient.connect(serviceName: missing)) { error in

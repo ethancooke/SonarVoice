@@ -41,6 +41,14 @@ int sv_mach_client_map(const char *name,
                        unsigned int *out_memory_entry,
                        unsigned int *out_session_recv);
 
+/// Same wire protocol as `sv_mach_client_map`, targeting an existing send right
+/// (borrowed; caller retains ownership). Used by `sv_mach_client_map` and unit tests.
+int sv_mach_client_map_port(unsigned int service_port,
+                            void **out_ptr,
+                            uint64_t *out_size,
+                            unsigned int *out_memory_entry,
+                            unsigned int *out_session_recv);
+
 /// Exclusive-writer lease. Returns KERN_SUCCESS and takes `client_send`,
 /// SV_KERN_WRITER_BUSY if a live writer already holds the slot, or a kern error.
 #define SV_KERN_WRITER_BUSY ((int)0x53564259)
