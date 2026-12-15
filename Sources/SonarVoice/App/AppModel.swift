@@ -3,12 +3,20 @@ import Observation
 import SonarVoiceShared
 import os.log
 
+enum MainWorkspaceTab: String, CaseIterable, Identifiable {
+    case parametricEQ = "Parametric EQ"
+    case voiceFX = "Voice FX"
+
+    var id: String { rawValue }
+}
+
 /// Central observable application state.
 /// Keeps the audio engine at arm's length from SwiftUI while exposing
 /// the minimal surface the UI needs.
 @MainActor
 @Observable
 final class AppModel {
+    var selectedTab: MainWorkspaceTab = .parametricEQ
     var isBypassed: Bool = false
     var engineState: AudioEngineState = .idle
     var virtualMicStatus: VirtualMicSinkStatus = .idle
@@ -153,6 +161,9 @@ final class AppModel {
 
     private(set) var audioEngine: AudioEngineProtocol
     private(set) var profileManager: ProfileManager
+    @ObservationIgnored private var voiceFXBridge: AppModelVoiceFXBridge!
+    var voiceFX: VoiceFXController { voiceFXBridge.controller }
+    var voiceFXShortcutLegend: [(keys: String, label: String)] { VoiceFXHotkeyManager.shortcutLegend }
     @ObservationIgnored private let userDefaults: UserDefaults
     @ObservationIgnored private var micBindingStore: MicBindingStore?
     @ObservationIgnored private var micBindings: [String: MicBinding] = [:]
@@ -169,6 +180,12 @@ final class AppModel {
         self.deviceCatalog = deviceCatalog
         self.userDefaults = userDefaults
         self.profileManager = profileManager ?? ProfileManager(store: try? ProfileStore())
+        let isIsolatedTestInstance = profileManager != nil
+        self.voiceFXBridge = AppModelVoiceFXBridge(
+            engine: audioEngine,
+            store: isIsolatedTestInstance ? nil : VoiceFXStore(),
+            enableGlobalHotkeys: !isIsolatedTestInstance
+        )
         if userDefaults.object(forKey: Self.visualizationsEnabledKey) != nil {
             self.visualizationsEnabled = userDefaults.bool(forKey: Self.visualizationsEnabledKey)
         }
@@ -193,6 +210,7 @@ final class AppModel {
                 self.engineState = newState
                 self.syncOutputLevelPolling(for: newState)
                 self.syncInputSignalPolling(for: newState)
+                self.voiceFXBridge.handleEngineStateChange(newState)
                 if newState != .running {
                     self.spectrumFeed.clear()
                 }

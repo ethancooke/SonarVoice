@@ -111,8 +111,11 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     }
     private let renderContext = RenderContext()
 
+    private let voiceFX = VoiceFXProcessor()
+    private let previewRecorder = VoicePreviewRecorder()
     private let eq = RealtimeParametricEQ()
     private let limiter = SafetyLimiter()
+    private var currentVoiceFXSettings: VoiceFXSettings = .neutral
     private var currentBands: [EQBand] = []
     private var currentSampleRate: Double = 48000
 
@@ -139,6 +142,54 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
         AudioInputActivity(
             renderCycles: renderContext.renderCycles.load(ordering: .relaxed),
             signalCycles: renderContext.inputSignalCycles.load(ordering: .relaxed))
+    }
+
+    func applyVoiceFX(_ settings: VoiceFXSettings) {
+        controlQueue.async { [weak self] in
+            guard let self else { return }
+            self.currentVoiceFXSettings = settings
+            self.voiceFX.apply(settings: settings, sampleRate: self.currentSampleRate)
+        }
+    }
+
+    func latestVoiceFXMeters() -> VoiceFXMeterSnapshot {
+        voiceFX.latestMeterSnapshot()
+    }
+
+    func voicePreviewStatus() -> VoicePreviewStatus {
+        previewRecorder.currentStatus()
+    }
+
+    func startVoicePreviewRecording(durationSeconds: Double) {
+        let rate = Double(bitPattern: renderContext.sampleRateBits.load(ordering: .relaxed))
+        previewRecorder.startRecording(durationSeconds: durationSeconds, currentSampleRate: rate)
+    }
+
+    func finishVoicePreviewRecordingEarly() {
+        previewRecorder.finishRecordingEarly()
+    }
+
+    @discardableResult
+    func startVoicePreviewPlayback() -> Bool {
+        previewRecorder.startPlayback()
+    }
+
+    func stopVoicePreviewPlayback() {
+        previewRecorder.stopPlayback()
+    }
+
+    @discardableResult
+    func setVoiceLiveMonitorEnabled(_ enabled: Bool, allowSpeakerOverride: Bool) -> Bool {
+        let rate = Double(bitPattern: renderContext.sampleRateBits.load(ordering: .relaxed))
+        return previewRecorder.setLiveMonitorEnabled(
+            enabled,
+            sampleRate: rate,
+            allowSpeakerOverride: allowSpeakerOverride
+        )
+    }
+
+    func inspectOutputRouteSafety() -> OutputRouteSafety {
+        VoicePreviewRecorder.inspectDefaultOutputSafety()
     }
 
     private static let gainRangeDB = -24.0...24.0
@@ -276,6 +327,8 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
             renderContext.sampleRateBits.store(inputRate.bitPattern, ordering: .relaxed)
 
             currentSampleRate = inputRate
+            voiceFX.apply(settings: currentVoiceFXSettings, sampleRate: inputRate)
+            voiceFX.requestStateReset()
             eq.apply(bands: currentBands, sampleRate: inputRate)
             eq.requestStateReset()
 
@@ -287,9 +340,11 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
                     &newProcID, inputID, nil,
                     Self.makeIOBlock(
                         context: renderContext,
+                        voiceFX: voiceFX,
                         eq: eq,
                         limiter: limiter,
                         analyzer: analyzer,
+                        previewRecorder: previewRecorder,
                         sink: virtualMic.slot)),
                 "AudioDeviceCreateIOProcIDWithBlock")
             guard let procID = newProcID else {
@@ -298,6 +353,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
             ioProcID = procID
             currentInputDeviceID = inputID
             AudioDeviceUtils.restrictIOProcToInputStreams(deviceID: inputID, procID: procID)
+            voiceFX.setIOConsumerActive(true)
             eq.setIOConsumerActive(true)
             wantVirtualMicWriter = AudioDeviceUtils.isVirtualMicCompatibleSampleRate(inputRate)
             if wantVirtualMicWriter {
@@ -360,7 +416,9 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
             let destroyStatus = AudioDeviceDestroyIOProcID(currentInputDeviceID, procID)
             if destroyStatus != noErr { logger.error("AudioDeviceDestroyIOProcID failed (OSStatus: \(destroyStatus))") }
         }
+        voiceFX.setIOConsumerActive(false)
         eq.setIOConsumerActive(false)
+        previewRecorder.shutdown()
         ioProcID = nil
         ioProcStarted = false
         currentInputDeviceID = kAudioObjectUnknown
@@ -383,9 +441,11 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     /// only the render context, EQ, limiter, analyzer, and sink (no `self`).
     private static func makeIOBlock(
         context: RenderContext,
+        voiceFX: VoiceFXProcessor,
         eq: RealtimeParametricEQ,
         limiter: SafetyLimiter,
         analyzer: SpectrumAnalyzer,
+        previewRecorder: VoicePreviewRecorder,
         sink: SonarVoice.VirtualMicSink
     ) -> AudioDeviceIOBlock {
         return { _, inInputData, _, _, _ in
@@ -408,13 +468,16 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
                 analyzer.capturePre(mix, frames: count)
             }
 
+            voiceFX.drainCommands()
             eq.drainCommands()
 
             let isBypassed = context.bypassed.load(ordering: .relaxed)
             if !isBypassed {
                 if context.wasBypassed {
+                    voiceFX.resetState()
                     eq.resetState()
                 }
+                voiceFX.processMono(mix, frameCount: count)
                 eq.processMono(mix, frameCount: count)
             }
             context.wasBypassed = isBypassed
@@ -446,6 +509,7 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
             Self.publishPeak(mix, count: count, peakBits: context.outputPeakBits, clipLatch: context.outputClipLatched)
 
             let rate = Double(bitPattern: context.sampleRateBits.load(ordering: .relaxed))
+            previewRecorder.captureProcessedMono(UnsafePointer(mix), count: count, sampleRate: rate)
             sink.writeMono(frames: UnsafePointer(mix), count: count, sampleRate: rate)
         }
     }

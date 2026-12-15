@@ -33,6 +33,34 @@ struct MenuBarContent: View {
 
             Toggle("Safety limiter", isOn: $model.limiterEnabled)
 
+            Toggle("Voice FX", isOn: Binding(
+                get: { appModel.voiceFX.settings.isEnabled },
+                set: { appModel.voiceFX.setEnabled($0) }
+            ))
+
+            Menu {
+                ForEach(appModel.voiceFX.allPresets) { preset in
+                    Button {
+                        appModel.voiceFX.selectPreset(id: preset.id)
+                    } label: {
+                        if appModel.voiceFX.activePresetID == preset.id && appModel.voiceFX.settings.isEnabled {
+                            Label(preset.name, systemImage: "checkmark")
+                        } else {
+                            Label(preset.name, systemImage: preset.iconName)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Character:")
+                        .foregroundStyle(.secondary)
+                    Text(appModel.voiceFX.activePreset?.name ?? "Custom")
+                        .lineLimit(1)
+                }
+                .font(.caption)
+            }
+            .controlSize(.small)
+
             Picker("Virtual mic", selection: $model.virtualMicChannelMode) {
                 ForEach(VirtualMicChannelMode.allModes, id: \.self) { mode in
                     Text(mode.displayName).tag(mode)

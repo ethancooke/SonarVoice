@@ -98,4 +98,28 @@ public protocol AudioEngineProtocol: AnyObject {
     // MARK: - Input liveness
 
     func inputActivity() -> AudioInputActivity
+
+    // MARK: - Experimental Voice FX & Self-Check Loopback
+
+    func applyVoiceFX(_ settings: VoiceFXSettings)
+    func latestVoiceFXMeters() -> VoiceFXMeterSnapshot
+    func voicePreviewStatus() -> VoicePreviewStatus
+    func startVoicePreviewRecording(durationSeconds: Double)
+    func finishVoicePreviewRecordingEarly()
+    @discardableResult func startVoicePreviewPlayback() -> Bool
+    func stopVoicePreviewPlayback()
+    @discardableResult func setVoiceLiveMonitorEnabled(_ enabled: Bool, allowSpeakerOverride: Bool) -> Bool
+    func inspectOutputRouteSafety() -> OutputRouteSafety
+}
+
+public extension AudioEngineProtocol {
+    func applyVoiceFX(_ settings: VoiceFXSettings) {}
+    func latestVoiceFXMeters() -> VoiceFXMeterSnapshot { .zero }
+    func voicePreviewStatus() -> VoicePreviewStatus { .idle }
+    func startVoicePreviewRecording(durationSeconds: Double) {}
+    func finishVoicePreviewRecordingEarly() {}
+    func startVoicePreviewPlayback() -> Bool { false }
+    func stopVoicePreviewPlayback() {}
+    func setVoiceLiveMonitorEnabled(_ enabled: Bool, allowSpeakerOverride: Bool) -> Bool { false }
+    func inspectOutputRouteSafety() -> OutputRouteSafety { .safeHeadphonesOrExternal(deviceName: "Mock Output") }
 }

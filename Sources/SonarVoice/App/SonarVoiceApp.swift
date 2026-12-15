@@ -33,6 +33,40 @@ struct SonarVoiceApp: App {
                 }
             }
 
+            CommandMenu("Voice FX") {
+                Toggle("Enable Voice FX", isOn: Binding(
+                    get: { appModel.voiceFX.settings.isEnabled },
+                    set: { appModel.voiceFX.setEnabled($0) }
+                ))
+                .keyboardShortcut("v", modifiers: [.command, .option])
+
+                Button("Open Parametric EQ Tab") {
+                    appModel.selectedTab = .parametricEQ
+                }
+                .keyboardShortcut("[", modifiers: [.command, .shift])
+
+                Button("Open Voice FX Tab") {
+                    appModel.selectedTab = .voiceFX
+                }
+                .keyboardShortcut("]", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button("Record 5s Voice Check") {
+                    appModel.selectedTab = .voiceFX
+                    appModel.voiceFX.triggerVoiceCheck()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+
+                Divider()
+
+                ForEach(appModel.voiceFX.allPresets) { preset in
+                    Button(preset.name) {
+                        appModel.voiceFX.selectPreset(id: preset.id)
+                    }
+                }
+            }
+
             CommandGroup(replacing: .help) {
                 Button("SonarVoice Help…") {
                     appModel.showingWelcome = true
