@@ -163,7 +163,7 @@ struct ProfileLibraryView: View {
                 Button("Activate") { appModel.selectProfile(id: profile.id) }
                     .disabled(isActive)
                 Button(profile.isFavorite ? "Remove from Favorites" : "Add to Favorites") {
-                    appModel.profileManager.toggleFavorite(profile.id)
+                    appModel.toggleFavoriteProfile(id: profile.id)
                 }
                 if profile.isFactory {
                     Button("Reset to Default") { appModel.resetFactoryPreset(id: profile.id) }
@@ -197,7 +197,7 @@ struct ProfileLibraryView: View {
 
         HStack(alignment: .center, spacing: 10) {
             Button {
-                appModel.profileManager.toggleFavorite(profile.id)
+                appModel.toggleFavoriteProfile(id: profile.id)
             } label: {
                 Image(systemName: profile.isFavorite ? "star.fill" : "star")
                     .foregroundStyle(profile.isFavorite ? .yellow : .secondary)
@@ -296,7 +296,7 @@ struct ProfileLibraryView: View {
     }
 
     private func commitRename(_ profile: EQProfile) {
-        appModel.profileManager.rename(profile.id, to: renameText)
+        appModel.renameProfile(id: profile.id, to: renameText)
         renamingID = nil
     }
 

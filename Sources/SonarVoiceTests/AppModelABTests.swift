@@ -141,6 +141,28 @@ final class AppModelABTests: XCTestCase {
         relaunched.virtualMicChannelMode = .stereoDup
         XCTAssertEqual(relaunchedEngine.virtualMicChannelModes, [.mono, .stereoDup])
     }
+
+    func testRenamingAndFavoritingActiveProfileSyncsCurrentProfile() {
+        let manager = ProfileManager(store: nil)
+        let model = AppModel(audioEngine: MockAudioEngine(), profileManager: manager)
+
+        let custom = manager.create(name: "Old Name")
+        model.selectProfile(id: custom.id)
+        XCTAssertEqual(model.currentProfile.name, "Old Name")
+        XCTAssertFalse(model.currentProfile.isFavorite)
+
+        model.renameProfile(id: custom.id, to: "New Name")
+        XCTAssertEqual(model.currentProfile.name, "New Name")
+
+        model.toggleFavoriteProfile(id: custom.id)
+        XCTAssertTrue(model.currentProfile.isFavorite)
+
+        // Subsequent band edits must preserve both the new name and favorite flag.
+        _ = model.addBand(EQBand(type: .peaking, frequency: 250, gain: -2, q: 1.0))
+        let persisted = manager.profiles.first { $0.id == custom.id }
+        XCTAssertEqual(persisted?.name, "New Name")
+        XCTAssertEqual(persisted?.isFavorite, true)
+    }
 }
 
 /// Minimal no-op engine so AppModel can be exercised without Core Audio.

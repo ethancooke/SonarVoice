@@ -356,6 +356,22 @@ final class AppModel {
         }
     }
 
+    func renameProfile(id: UUID, to newName: String) {
+        profileManager.rename(id, to: newName)
+        if currentProfile.id == id,
+           let updated = profileManager.profiles.first(where: { $0.id == id }) {
+            currentProfile.name = updated.name
+        }
+    }
+
+    func toggleFavoriteProfile(id: UUID) {
+        profileManager.toggleFavorite(id)
+        if currentProfile.id == id,
+           let updated = profileManager.profiles.first(where: { $0.id == id }) {
+            currentProfile.isFavorite = updated.isFavorite
+        }
+    }
+
     func deleteProfile(id: UUID) {
         let wasActive = profileManager.activeProfileID == id
         profileManager.delete(id)
