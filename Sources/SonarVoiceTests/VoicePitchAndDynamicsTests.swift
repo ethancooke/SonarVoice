@@ -405,4 +405,49 @@ final class VoicePitchAndDynamicsTests: XCTestCase {
         XCTAssertLessThan(vocalDeltaDB, 0.15, "300 Hz vocal tone must pass through dynamic de-esser untouched")
         XCTAssertLessThan(vocalProc.latestReductionsDB().deEsser, 0.1)
     }
+
+    // MARK: - 7. Full Master VoiceFXProcessor Integration Across All 10 Built-in Presets
+
+    func testFullVoiceFXProcessorRunsAllTenBuiltInPresetsCleanly() {
+        let processor = VoiceFXProcessor()
+        let input = makeHarmonicVoice(fundamental: 145.0, harmonics: 6, amplitude: 0.35, count: 9_600)
+
+        // 1. Disabled rack must be bit-exact pass-through.
+        var disabledOut = input
+        processor.apply(settings: .neutral, sampleRate: sampleRate)
+        processInChunks(&disabledOut) { ptr, count in
+            processor.drainCommands()
+            processor.processMono(ptr, frameCount: count)
+        }
+        XCTAssertEqual(disabledOut, input)
+
+        // 2. Every shipped character preset (including Ancient Dragon) must render finite, non-silent audio.
+        processor.setIOConsumerActive(true)
+        defer { processor.setIOConsumerActive(false) }
+
+        for preset in VoiceFXPreset.builtInPresets {
+            var out = input
+            processor.requestStateReset()
+            processor.apply(settings: preset.settings, sampleRate: sampleRate)
+            processInChunks(&out) { ptr, count in
+                processor.drainCommands()
+                processor.processMono(ptr, frameCount: count)
+            }
+            XCTAssertTrue(out.allSatisfy { $0.isFinite }, "Non-finite output in preset \(preset.name)")
+            let tailRMS = rmsDB(out.suffix(4_096))
+            XCTAssertGreaterThan(tailRMS, -40.0, "Preset \(preset.name) produced unexpectedly quiet output (\(tailRMS) dB)")
+            XCTAssertNotEqual(out, input, "Enabled preset \(preset.name) did not alter input")
+        }
+
+        let dragon = VoiceFXPreset.builtInPresets.first { $0.id == VoiceFXPresetID.ancientDragon }!
+        var dragonOut = input
+        processor.requestStateReset()
+        processor.apply(settings: dragon.settings, sampleRate: sampleRate)
+        processInChunks(&dragonOut) { ptr, count in
+            processor.drainCommands()
+            processor.processMono(ptr, frameCount: count)
+        }
+        let meters = processor.latestMeterSnapshot()
+        XCTAssertGreaterThan(meters.detectedPitchHz, 120.0, "Expected live pitch tracker active on Ancient Dragon")
+    }
 }

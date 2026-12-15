@@ -10,6 +10,7 @@ final class AppModelVoiceFXBridge {
     private let store: VoiceFXStore?
     private weak var engine: AudioEngineProtocol?
     private var telemetryTimer: Timer?
+    private var autoPlayWhenRecordingCompletes = false
     private let logger = Logger(subsystem: "com.sonarvoice.app", category: "VoiceFX")
 
     init(
@@ -65,13 +66,18 @@ final class AppModelVoiceFXBridge {
             self?.hotkeys.setEnabled(enabled)
         }
         controller.onStartPreviewRecording = { [weak self] in
-            guard let self else { return }
-            self.engine?.startVoicePreviewRecording(durationSeconds: VoicePreviewRecorder.maxDurationSeconds)
+            guard let self, let engine = self.engine else { return }
+            if engine.state != .running && engine.state != .starting {
+                engine.start()
+            }
+            self.autoPlayWhenRecordingCompletes = true
+            engine.startVoicePreviewRecording(durationSeconds: VoicePreviewRecorder.maxDurationSeconds)
             self.startTelemetryPolling()
             self.pollTelemetry()
         }
         controller.onFinishPreviewRecordingEarly = { [weak self] in
             guard let self else { return }
+            self.autoPlayWhenRecordingCompletes = true
             self.engine?.finishVoicePreviewRecordingEarly()
             self.pollTelemetry()
         }
@@ -157,6 +163,12 @@ final class AppModelVoiceFXBridge {
         let status = engine.voicePreviewStatus()
         if controller.previewStatus != status {
             controller.previewStatus = status
+        }
+        if autoPlayWhenRecordingCompletes, case .ready = status {
+            autoPlayWhenRecordingCompletes = false
+            if engine.startVoicePreviewPlayback() {
+                controller.previewStatus = engine.voicePreviewStatus()
+            }
         }
     }
 }
