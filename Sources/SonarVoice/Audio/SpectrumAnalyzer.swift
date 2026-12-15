@@ -10,11 +10,16 @@ import os.log
 /// Analysis side: timer on a utility queue → spectrum bins via `onSnapshot`.
 final class SpectrumAnalyzer {
 
-    static let updateRate = 20.0
+    static let updateRate = 30.0
 
-    static let targetHzPerBin = 2.93
+    /// ~5.86 Hz/bin yields 8192-pt FFT at 44.1/48 kHz (~170 ms window — twice as
+    /// responsive for live speech as 16384-pt while still resolving low bands cleanly)
+    /// and scales up at 88.2/96/192 kHz.
+    static let targetHzPerBin = 5.86
     static let minFFTSize = 4096
     static let maxFFTSize = 65536
+    /// Smooth release rate for display ballistics (instant attack, ~45 dB/sec fall).
+    static let releaseDBPerSecond: Float = 45.0
 
     static func fftSize(forSampleRate sampleRate: Double) -> Int {
         let safeRate = (sampleRate.isFinite && sampleRate > 0) ? sampleRate : 48_000.0
@@ -44,6 +49,8 @@ final class SpectrumAnalyzer {
     private var postFFTInput = [Float](repeating: 0, count: maxFFTSize)
     private var preBins = [Float]()
     private var postBins = [Float]()
+    private var smoothedPreBins = [Float]()
+    private var smoothedPostBins = [Float]()
     private var floorBins = [Float]()
     private var currentFFTSize = minFFTSize
 
@@ -103,6 +110,8 @@ final class SpectrumAnalyzer {
             if let processor {
                 self.preBins = [Float](repeating: SpectrumProcessor.floorDB, count: processor.binCount)
                 self.postBins = self.preBins
+                self.smoothedPreBins = self.preBins
+                self.smoothedPostBins = self.preBins
                 self.floorBins = self.preBins
             }
 
@@ -135,11 +144,31 @@ final class SpectrumAnalyzer {
     private func clearWindowsAndRings() {
         preWindow.removeAll(keepingCapacity: true)
         postWindow.removeAll(keepingCapacity: true)
+        for i in smoothedPreBins.indices { smoothedPreBins[i] = SpectrumProcessor.floorDB }
+        for i in smoothedPostBins.indices { smoothedPostBins[i] = SpectrumProcessor.floorDB }
 
         scratch.withUnsafeMutableBufferPointer { ptr in
             guard let base = ptr.baseAddress, !ptr.isEmpty else { return }
             while preRing.read(into: base, maxCount: ptr.count) > 0 {}
             while postRing.read(into: base, maxCount: ptr.count) > 0 {}
+        }
+    }
+
+    /// Instant attack, smooth linear dB release so voice transients react immediately
+    /// without flickering wildly between syllables.
+    private static func applyBallistics(raw: [Float], into smoothed: inout [Float], decayDB: Float) {
+        if smoothed.count != raw.count {
+            smoothed = raw
+            return
+        }
+        let floor = SpectrumProcessor.floorDB
+        for i in raw.indices {
+            let next = raw[i]
+            if next >= smoothed[i] {
+                smoothed[i] = next
+            } else {
+                smoothed[i] = max(next, max(smoothed[i] - decayDB, floor))
+            }
         }
     }
 
@@ -152,6 +181,7 @@ final class SpectrumAnalyzer {
         drainFFT(ring: postRing, into: &postWindow)
 
         let size = currentFFTSize
+        let decayDB = Self.releaseDBPerSecond / Float(Self.updateRate)
         if preWindow.count >= size || postWindow.count >= size {
             let pre: [Float]
             if preWindow.count >= size {
@@ -162,7 +192,8 @@ final class SpectrumAnalyzer {
                         into: &preBins
                     )
                 }
-                pre = preBins
+                Self.applyBallistics(raw: preBins, into: &smoothedPreBins, decayDB: decayDB)
+                pre = smoothedPreBins
             } else {
                 pre = floorBins
             }
@@ -175,7 +206,8 @@ final class SpectrumAnalyzer {
                         into: &postBins
                     )
                 }
-                post = postBins
+                Self.applyBallistics(raw: postBins, into: &smoothedPostBins, decayDB: decayDB)
+                post = smoothedPostBins
             } else {
                 post = floorBins
             }

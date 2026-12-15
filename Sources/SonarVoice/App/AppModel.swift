@@ -193,6 +193,9 @@ final class AppModel {
                 self.engineState = newState
                 self.syncOutputLevelPolling(for: newState)
                 self.syncInputSignalPolling(for: newState)
+                if newState != .running {
+                    self.spectrumFeed.clear()
+                }
             }
         }
         self.virtualMicStatus = self.audioEngine.virtualMicStatus

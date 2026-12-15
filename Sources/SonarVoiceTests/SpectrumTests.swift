@@ -166,12 +166,13 @@ final class SpectrumProcessorTests: XCTestCase {
 final class AdaptiveFFTSizeTests: XCTestCase {
 
     func testFFTSizeMapping() {
-        // 48/44.1 kHz → 16384, 88.2/96 kHz → 32768, 192 kHz → 65536.
-        XCTAssertEqual(SpectrumAnalyzer.fftSize(forSampleRate: 44100), 16384)
-        XCTAssertEqual(SpectrumAnalyzer.fftSize(forSampleRate: 48000), 16384)
-        XCTAssertEqual(SpectrumAnalyzer.fftSize(forSampleRate: 88200), 32768)
-        XCTAssertEqual(SpectrumAnalyzer.fftSize(forSampleRate: 96000), 32768)
-        XCTAssertEqual(SpectrumAnalyzer.fftSize(forSampleRate: 192000), 65536)
+        // 44.1/48 kHz → 8192 (~170 ms window for snappy speech response),
+        // 88.2/96 kHz → 16384, 192 kHz → 32768.
+        XCTAssertEqual(SpectrumAnalyzer.fftSize(forSampleRate: 44100), 8192)
+        XCTAssertEqual(SpectrumAnalyzer.fftSize(forSampleRate: 48000), 8192)
+        XCTAssertEqual(SpectrumAnalyzer.fftSize(forSampleRate: 88200), 16384)
+        XCTAssertEqual(SpectrumAnalyzer.fftSize(forSampleRate: 96000), 16384)
+        XCTAssertEqual(SpectrumAnalyzer.fftSize(forSampleRate: 192000), 32768)
     }
 
     func testFFTSizeAlwaysPowerOfTwoAndClamped() {
@@ -240,11 +241,11 @@ final class AdaptiveFFTSizeTests: XCTestCase {
         let baseline = try lowPlateauPairs(fftSize: 4096, sampleRate: fs)
         let adaptive = try lowPlateauPairs(fftSize: SpectrumAnalyzer.fftSize(forSampleRate: fs), sampleRate: fs)
 
-        // Baseline forces a wide plateau; the adaptive window leaves only a few
-        // residual pairs in the extreme sub-30 Hz corner (inherent — display
-        // bins there are narrower than even ~2.9 Hz FFT spacing).
+        // Baseline forces a wide plateau; the adaptive window (~5.86 Hz/bin)
+        // leaves only a few residual pairs in the extreme sub-40 Hz corner
+        // while keeping speech latency half that of a 16384-pt window.
         XCTAssertGreaterThanOrEqual(baseline, 5, "baseline 4096 FFT should show a wide low-frequency plateau at 96 kHz")
-        XCTAssertLessThanOrEqual(adaptive, 3, "adaptive window should collapse only the extreme low corner")
+        XCTAssertLessThanOrEqual(adaptive, 4, "adaptive window should collapse only the extreme low corner")
         XCTAssertLessThanOrEqual(adaptive * 2, baseline, "adaptive window should at least halve the plateau")
     }
 }
@@ -357,5 +358,47 @@ final class SpectrumAnalyzerLifecycleTests: XCTestCase {
 
         analyzer.stop()
         XCTAssertFalse(analyzer.isTimerActive)
+    }
+
+    func testSpectrumFeedGenerationAdvancesOnPublishAndClear() {
+        let feed = SpectrumFeed()
+        XCTAssertEqual(feed.currentGeneration, 0)
+
+        feed.publish(pre: [-50, -40], post: [-48, -36])
+        XCTAssertEqual(feed.currentGeneration, 1)
+
+        var pre: [Float] = []
+        var post: [Float] = []
+        XCTAssertEqual(feed.copyPre(into: &pre), 1)
+        XCTAssertEqual(feed.copyPost(into: &post), 1)
+        XCTAssertEqual(pre, [-50, -40])
+        XCTAssertEqual(post, [-48, -36])
+
+        feed.clear()
+        XCTAssertEqual(feed.currentGeneration, 2)
+        _ = feed.copyPre(into: &pre)
+        XCTAssertTrue(pre.isEmpty)
+    }
+
+    func testVoiceFrequencyGuideContainsNoInstrumentLeftovers() {
+        XCTAssertEqual(FrequencyZone.all.count, 8)
+        let bannedTerms = [
+            "kick", "synth", "bass guitar", "guitars", "horns",
+            "instruments", "snare", "cymbals", "speakers struggle",
+        ]
+        for zone in FrequencyZone.all {
+            let text = "\(zone.sounds) \(zone.tooMuch)".lowercased()
+            XCTAssertFalse(zone.sounds.isEmpty)
+            XCTAssertFalse(zone.tooMuch.isEmpty)
+            for term in bannedTerms {
+                XCTAssertFalse(
+                    text.contains(term),
+                    "Zone '\(zone.name)' still contains instrument term '\(term)': \(text)"
+                )
+            }
+        }
+        for type in FilterType.allCases {
+            XCTAssertFalse(type.voiceHelp.isEmpty, "\(type) missing voiceHelp")
+        }
     }
 }

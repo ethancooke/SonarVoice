@@ -13,7 +13,14 @@ final class SpectrumFeed: @unchecked Sendable {
     private var preLevels: [Float] = []
     private var postLevels: [Float] = []
     /// Monotonic counter so renderers can skip work when nothing changed.
-    private(set) var generation: UInt64 = 0
+    private var generation: UInt64 = 0
+
+    /// Thread-safe snapshot of `generation` for `TimelineView` polling.
+    var currentGeneration: UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return generation
+    }
 
     func publish(pre: [Float], post: [Float]) {
         lock.lock()

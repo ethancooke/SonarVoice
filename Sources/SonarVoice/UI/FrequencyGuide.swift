@@ -1,8 +1,9 @@
 import Foundation
 import SwiftUI
 
-/// Teaching zones along the audible range: short names + typical sounds so
-/// users can link "this Hz" to "that instrument" without a reference panel.
+/// Voice-focused teaching zones along the audible range: short names and typical
+/// vocal / microphone characteristics so users can link "this Hz" to what they
+/// hear in their voice without a separate reference panel.
 struct FrequencyZone: Identifiable, Equatable {
     let id: String
     /// Inclusive lower bound (Hz).
@@ -10,9 +11,9 @@ struct FrequencyZone: Identifiable, Equatable {
     /// Exclusive upper bound (Hz), except the last zone which is inclusive.
     let maxHz: Double
     let name: String
-    /// Short list of typical sources (UI chips / tooltips).
+    /// Short list of typical voice / mic characteristics (UI chips / tooltips).
     let sounds: String
-    /// What too much boost often does.
+    /// What too much energy in this zone often sounds like on a voice.
     let tooMuch: String
 
     var tooltip: String {
@@ -31,40 +32,40 @@ struct FrequencyZone: Identifiable, Equatable {
         return "\(Int(hz.rounded()))"
     }
 
-    /// Canonical teaching bands (log-friendly breakpoints).
+    /// Canonical voice-focused teaching bands (log-friendly breakpoints).
     static let all: [FrequencyZone] = [
         FrequencyZone(id: "sub", minHz: 20, maxHz: 60,
                       name: "Sub",
-                      sounds: "kick thump, synth sub",
-                      tooMuch: "boom, speakers struggle"),
+                      sounds: "desk rumble, HVAC hum, plosive thumps",
+                      tooMuch: "wasted headroom, rumble (usually high-pass cut)"),
         FrequencyZone(id: "bass", minHz: 60, maxHz: 120,
                       name: "Bass",
-                      sounds: "bass guitar, kick body",
-                      tooMuch: "muddy low end"),
+                      sounds: "deep voice fundamental, chest weight",
+                      tooMuch: "boomy proximity effect, mic bumps"),
         FrequencyZone(id: "lowmids", minHz: 120, maxHz: 250,
                       name: "Low mids",
-                      sounds: "warmth, boxiness, body",
-                      tooMuch: "cardboard / mud"),
+                      sounds: "vocal warmth, chest body, voice fullness",
+                      tooMuch: "muddy, heavy, muffled speech"),
         FrequencyZone(id: "mids", minHz: 250, maxHz: 500,
                       name: "Mids body",
-                      sounds: "guitars, male vocals",
-                      tooMuch: "boxy, nasal"),
+                      sounds: "vocal body, lower voice harmonics",
+                      tooMuch: "boxy, hollow, small-room tone"),
         FrequencyZone(id: "midhi", minHz: 500, maxHz: 2000,
                       name: "Mids",
-                      sounds: "horns, instruments, speech",
-                      tooMuch: "honk, telephone"),
+                      sounds: "vowel tone, vocal core, speech weight",
+                      tooMuch: "nasal, honky, telephone sound"),
         FrequencyZone(id: "presence", minHz: 2000, maxHz: 4000,
                       name: "Presence",
-                      sounds: "vocals, snare crack, attack",
-                      tooMuch: "harsh, fatiguing"),
+                      sounds: "speech clarity, consonant definition",
+                      tooMuch: "harsh, piercing, listening fatigue"),
         FrequencyZone(id: "brilliance", minHz: 4000, maxHz: 8000,
                       name: "Brilliance",
-                      sounds: "cymbals, air, sibilance",
-                      tooMuch: "sizzle, lispy “s”"),
+                      sounds: "articulation, crispness, “s” & “t” sounds",
+                      tooMuch: "sharp sibilance, lispy “s”, brittle"),
         FrequencyZone(id: "air", minHz: 8000, maxHz: 20000.01,
                       name: "Air",
-                      sounds: "sheen, room, sparkle",
-                      tooMuch: "hiss, empty boost"),
+                      sounds: "vocal breath, open sheen, studio polish",
+                      tooMuch: "mic hiss, room noise, static"),
     ]
 
     static func zone(forHz hz: Double) -> FrequencyZone {

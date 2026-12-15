@@ -13,7 +13,7 @@ import SwiftUI
 /// - Right-click a handle: delete the band.
 /// - Click a handle: select (highlights; numeric editing in the sidebar).
 ///
-/// Zone strip + handle tooltips teach which instruments sit in which band
+/// Zone strip + handle tooltips teach which vocal characteristics sit in each band
 /// (see `FrequencyGuide.swift`). Deferred: snapping, zoom.
 ///
 /// Performance note: this view observes only the current profile and selection

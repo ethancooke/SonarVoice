@@ -558,6 +558,7 @@ struct BandListEditor: View {
             }
             .labelsHidden()
             .frame(width: 102)
+            .help(band.type.voiceHelp)
             .accessibilityLabel("Band \(index + 1) filter type")
 
             bandNumericField(
@@ -649,8 +650,8 @@ struct BandListEditor: View {
 }
 
 /// Host for the pre/post spectrum behind the EQ curve.
-/// Traces are feed-driven (CVDisplayLink); this view only observes engine
-/// run-state for the idle caption — not the 20 Hz level arrays.
+/// Traces are feed-driven (TimelineView + Canvas); this view only observes engine
+/// run-state for the idle caption — not the live spectrum arrays.
 struct SpectrumSection: View {
     @Environment(AppModel.self) private var appModel
 
@@ -659,7 +660,11 @@ struct SpectrumSection: View {
             RoundedRectangle(cornerRadius: 8)
                 .fill(Color(nsColor: .controlBackgroundColor))
             SpectrumView()
-                .padding(6)
+                .padding(.top, 6)
+                .padding(.horizontal, 6)
+                // Reserve 24 pt below the curve for FrequencyZoneStrip (20 pt + 4 pt spacing)
+                // so the spectrum aligns 1:1 with FrequencyGraphCanvas.
+                .padding(.bottom, 30)
             if !appModel.isProcessing {
                 Text("Start the engine to see the spectrum")
                     .foregroundStyle(.secondary)

@@ -220,4 +220,22 @@ public enum FilterType: String, Codable, CaseIterable, Hashable, Sendable {
         case .notch:     "Notch"
         }
     }
+
+    /// Short voice-focused tooltip explaining what this filter shape does on a mic signal.
+    public var voiceHelp: String {
+        switch self {
+        case .peaking:
+            "Peaking (Bell): boosts or cuts a focused region around this frequency — e.g. tame mud or add speech clarity."
+        case .lowShelf:
+            "Low Shelf: smoothly lifts or reduces all low frequencies below this point — e.g. trim proximity boom or add warmth."
+        case .highShelf:
+            "High Shelf: smoothly lifts or reduces all highs above this point — e.g. brighten a dark mic or soften hiss."
+        case .highPass:
+            "High Pass (Low Cut): removes rumble, AC hum, and plosive thumps below this frequency."
+        case .lowPass:
+            "Low Pass (High Cut): rolls off high-frequency hiss or harshness above this frequency."
+        case .notch:
+            "Notch: surgically cuts a narrow hum, whistle, or room resonance at this exact frequency."
+        }
+    }
 }
