@@ -723,7 +723,12 @@ final class AppModel {
     }
 
     func toggleBypass() {
-        isBypassed.toggle()
+        setBypass(!isBypassed)
+    }
+
+    func setBypass(_ bypassed: Bool) {
+        guard isBypassed != bypassed else { return }
+        isBypassed = bypassed
         audioEngine.setBypass(isBypassed)
     }
 

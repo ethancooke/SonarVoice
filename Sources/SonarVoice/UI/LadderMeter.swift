@@ -1,14 +1,31 @@
+import AppKit
 import SwiftUI
+
+/// Wraps a high-frequency `TimelineView` + `Canvas` leaf inside its own
+/// `NSHostingView` with `sizingOptions = []` so periodic frame ticks redraw
+/// only the leaf canvas without invalidating the parent `NSWindow` layout tree.
+struct IsolatedTimelineHost<Content: View>: NSViewRepresentable {
+    let content: Content
+
+    func makeNSView(context: Context) -> NSHostingView<Content> {
+        let host = NSHostingView(rootView: content)
+        host.sizingOptions = []
+        return host
+    }
+
+    func updateNSView(_ nsView: NSHostingView<Content>, context: Context) {
+        nsView.rootView = content
+    }
+}
 
 /// Audio-interface-style segmented LED ladder (green → amber → red).
 /// Unlit segments stay faintly visible as ghost LEDs. The top red LED is the
 /// sticky clip latch.
 ///
 /// Performance: `LiveLadderMeter` polls a non-`@Observable` closure from
-/// `TimelineView` (~30 fps, paused when inactive) and passes only the discrete
-/// `litCount` (`0...segmentCount-1`) and `clipLatched` flag into the `Canvas`
-/// leaf, so steady or silent frames trigger zero redraws and never invalidate
-/// parent containers or `NSWindow` layout.
+/// `TimelineView` (~30 fps, paused when inactive) inside an isolated
+/// `NSHostingView`, passing only the discrete `litCount` (`0...segmentCount-1`)
+/// and `clipLatched` flag into an `.equatable()` `Canvas` leaf.
 struct LiveLadderMeter: View {
     let isActive: Bool
     let readPeakDBFS: () -> Float
@@ -17,30 +34,52 @@ struct LiveLadderMeter: View {
     var segmentCount: Int = MeterLadder.segmentCount
 
     var body: some View {
-        Group {
-            if isActive {
-                TimelineView(.periodic(from: .now, by: MeterLadder.drawInterval)) { _ in
-                    let lit = MeterLadder.litCount(
-                        peakDBFS: readPeakDBFS(),
-                        segmentCount: segmentCount,
-                        floorDBFS: floorDBFS
-                    )
-                    LadderMeterCanvas(
-                        litCount: lit,
-                        clipLatched: clipLatched,
-                        segmentCount: segmentCount
-                    )
-                }
-            } else {
+        IsolatedTimelineHost(
+            content: LiveLadderMeterLeaf(
+                isActive: isActive,
+                readPeakDBFS: readPeakDBFS,
+                clipLatched: clipLatched,
+                floorDBFS: floorDBFS,
+                segmentCount: segmentCount
+            )
+        )
+        .accessibilityElement()
+        .accessibilityValue(clipLatched ? "clipping" : "level meter")
+    }
+}
+
+private struct LiveLadderMeterLeaf: View {
+    private static let alignedEpoch = Date(timeIntervalSinceReferenceDate: 0)
+
+    let isActive: Bool
+    let readPeakDBFS: () -> Float
+    let clipLatched: Bool
+    let floorDBFS: Float
+    let segmentCount: Int
+
+    var body: some View {
+        if isActive {
+            TimelineView(.periodic(from: Self.alignedEpoch, by: MeterLadder.drawInterval)) { _ in
+                let lit = MeterLadder.litCount(
+                    peakDBFS: readPeakDBFS(),
+                    segmentCount: segmentCount,
+                    floorDBFS: floorDBFS
+                )
                 LadderMeterCanvas(
-                    litCount: 0,
+                    litCount: lit,
                     clipLatched: clipLatched,
                     segmentCount: segmentCount
                 )
+                .equatable()
             }
+        } else {
+            LadderMeterCanvas(
+                litCount: 0,
+                clipLatched: clipLatched,
+                segmentCount: segmentCount
+            )
+            .equatable()
         }
-        .accessibilityElement()
-        .accessibilityValue(clipLatched ? "clipping" : "level meter")
     }
 }
 

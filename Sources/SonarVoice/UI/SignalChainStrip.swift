@@ -10,6 +10,7 @@ import SwiftUI
 struct SignalChainStrip: View {
     @Environment(AppModel.self) private var appModel
     @State private var showingRoutingGuide = false
+    @State private var hoveredStage: MainWorkspaceTab?
 
     var body: some View {
         HStack(spacing: 6) {
@@ -101,6 +102,9 @@ struct SignalChainStrip: View {
                 appModel.selectedTab = .voiceFX
             } label: {
                 HStack(spacing: 4) {
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                     Text("Voice FX")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(isSelected ? Color.primary : Color.secondary)
@@ -118,7 +122,10 @@ struct SignalChainStrip: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Open Voice FX workspace (Stage 1 — runs before Parametric EQ)")
+            .onHover { hovering in
+                hoveredStage = hovering ? .voiceFX : (hoveredStage == .voiceFX ? nil : hoveredStage)
+            }
+            .help("Click to open the Voice FX workspace (Stage 1 — runs before Parametric EQ)")
 
             Menu {
                 Toggle("Voice FX Enabled", isOn: Binding(
@@ -163,12 +170,15 @@ struct SignalChainStrip: View {
             .accessibilityLabel("Quick-switch Voice FX preset")
         }
         .background(
-            stageFill(isSelected: isSelected, isActive: isOn),
+            stageFill(isSelected: isSelected, isHovered: hoveredStage == .voiceFX, isActive: isOn),
             in: RoundedRectangle(cornerRadius: 7)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(stageBorder(isSelected: isSelected), lineWidth: isSelected ? 1.25 : 0.75)
+                .strokeBorder(
+                    stageBorder(isSelected: isSelected, isHovered: hoveredStage == .voiceFX),
+                    lineWidth: isSelected ? 1.25 : 0.75
+                )
         )
     }
 
@@ -181,7 +191,7 @@ struct SignalChainStrip: View {
 
         return HStack(spacing: 0) {
             Button {
-                appModel.isBypassed.toggle()
+                appModel.toggleBypass()
             } label: {
                 Circle()
                     .fill(isActive ? Color.green : Color.orange.opacity(0.75))
@@ -199,6 +209,9 @@ struct SignalChainStrip: View {
                 appModel.selectedTab = .parametricEQ
             } label: {
                 HStack(spacing: 4) {
+                    Image(systemName: "slider.vertical.3")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                     Text("Parametric EQ")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(isSelected ? Color.primary : Color.secondary)
@@ -216,12 +229,15 @@ struct SignalChainStrip: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Open Parametric EQ workspace (Stage 2 — shapes tone after Voice FX)")
+            .onHover { hovering in
+                hoveredStage = hovering ? .parametricEQ : (hoveredStage == .parametricEQ ? nil : hoveredStage)
+            }
+            .help("Click to open the Parametric EQ workspace (Stage 2 — shapes tone after Voice FX)")
 
             Menu {
                 Toggle("Master Bypass (⌘B)", isOn: Binding(
                     get: { appModel.isBypassed },
-                    set: { appModel.isBypassed = $0 }
+                    set: { appModel.setBypass($0) }
                 ))
                 Divider()
                 ForEach(appModel.profileManager.profiles) { profile in
@@ -250,12 +266,15 @@ struct SignalChainStrip: View {
             .accessibilityLabel("Quick-switch Parametric EQ profile")
         }
         .background(
-            stageFill(isSelected: isSelected, isActive: isActive),
+            stageFill(isSelected: isSelected, isHovered: hoveredStage == .parametricEQ, isActive: isActive),
             in: RoundedRectangle(cornerRadius: 7)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(stageBorder(isSelected: isSelected), lineWidth: isSelected ? 1.25 : 0.75)
+                .strokeBorder(
+                    stageBorder(isSelected: isSelected, isHovered: hoveredStage == .parametricEQ),
+                    lineWidth: isSelected ? 1.25 : 0.75
+                )
         )
     }
 
@@ -298,15 +317,21 @@ struct SignalChainStrip: View {
 
     // MARK: - Visual Styling
 
-    private func stageFill(isSelected: Bool, isActive: Bool) -> Color {
+    private func stageFill(isSelected: Bool, isHovered: Bool, isActive: Bool) -> Color {
         if isSelected {
             return Color.accentColor.opacity(0.16)
+        }
+        if isHovered {
+            return Color.primary.opacity(0.11)
         }
         return isActive ? Color.primary.opacity(0.06) : Color.primary.opacity(0.03)
     }
 
-    private func stageBorder(isSelected: Bool) -> Color {
-        isSelected ? Color.accentColor.opacity(0.75) : Color.primary.opacity(0.10)
+    private func stageBorder(isSelected: Bool, isHovered: Bool) -> Color {
+        if isSelected {
+            return Color.accentColor.opacity(0.75)
+        }
+        return isHovered ? Color.primary.opacity(0.24) : Color.primary.opacity(0.10)
     }
 }
 

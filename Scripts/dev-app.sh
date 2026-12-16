@@ -64,14 +64,22 @@ codesign --verify --strict "$APP"
 codesign -d --entitlements - "$APP" 2>/dev/null | grep -q "com.apple.security.device.audio-input" \
   || { echo "ERROR: audio-input entitlement missing from signature." >&2; exit 1; }
 
-echo "==> Install to $DEST (zero driver / Core Audio changes)"
-rm -rf "$DEST"
-cp -R "$APP" "$DEST"
+if [[ -e "$DEST" && ! -w "$DEST/Contents" ]]; then
+  echo ""
+  echo "Built $APP ($CONFIGURATION) — Core Audio was NOT touched."
+  echo "NOTE: $DEST is currently owned by root (from an earlier .pkg install)."
+  echo "  • Run directly without sudo: open \"$APP\""
+  echo "  • Or install to /Applications: sudo cp -R \"$APP\" \"$DEST\"  (still zero driver / Core Audio changes)"
+else
+  echo "==> Install to $DEST (zero driver / Core Audio changes)"
+  rm -rf "$DEST"
+  cp -R "$APP" "$DEST"
+  echo ""
+  echo "Installed $DEST ($CONFIGURATION) — Core Audio was NOT touched."
+  echo "Launch with: open /Applications/SonarVoice.app"
+fi
 
-echo ""
-echo "Installed $DEST ($CONFIGURATION) — Core Audio was NOT touched."
 if [[ ! -d "/Library/Audio/Plug-Ins/HAL/SonarVoice.driver" ]]; then
   echo "NOTE: /Library/Audio/Plug-Ins/HAL/SonarVoice.driver is not installed yet."
   echo "      Run the all-in-one .pkg once (build/release/SonarVoice-*.pkg) to install the virtual mic driver."
 fi
-echo "Launch with: open /Applications/SonarVoice.app"
