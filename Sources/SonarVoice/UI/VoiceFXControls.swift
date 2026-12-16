@@ -249,10 +249,32 @@ struct VoiceFXMeterBadge: View {
     var body: some View {
         Text(text)
             .font(.system(.caption2, design: .monospaced).weight(.medium))
+            .lineLimit(1)
             .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(Color.primary.opacity(0.07), in: Capsule())
+    }
+}
+
+struct VoiceFXGRBadge: View {
+    let controller: VoiceFXController
+    let keyPath: KeyPath<VoiceFXMeterSnapshot, Float>
+
+    var body: some View {
+        IsolatedTimelineHost(content: VoiceFXGRBadgeContent(controller: controller, keyPath: keyPath))
+            .frame(width: 84, height: 18)
+    }
+}
+
+private struct VoiceFXGRBadgeContent: View {
+    let controller: VoiceFXController
+    let keyPath: KeyPath<VoiceFXMeterSnapshot, Float>
+
+    var body: some View {
+        let grDB = max(0.0, Double(controller.meters[keyPath: keyPath]))
+        VoiceFXMeterBadge(text: String(format: "GR -%.1f dB", grDB))
     }
 }
 

@@ -413,18 +413,17 @@ private struct VoiceFXPitchBadge: View {
     let controller: VoiceFXController
 
     var body: some View {
-        let hz = controller.meters.detectedPitchHz
-        VoiceFXMeterBadge(text: "Pitch: " + (hz > 0 ? "\(Int(hz.rounded())) Hz" : "—"))
+        IsolatedTimelineHost(content: VoiceFXPitchBadgeContent(controller: controller))
+            .frame(width: 96, height: 18)
     }
 }
 
-private struct VoiceFXGRBadge: View {
+private struct VoiceFXPitchBadgeContent: View {
     let controller: VoiceFXController
-    let keyPath: KeyPath<VoiceFXMeterSnapshot, Float>
 
     var body: some View {
-        let grDB = max(0.0, Double(controller.meters[keyPath: keyPath]))
-        VoiceFXMeterBadge(text: String(format: "GR -%.1f dB", grDB))
+        let hz = controller.meters.detectedPitchHz
+        VoiceFXMeterBadge(text: "Pitch: " + (hz > 0 ? "\(Int(hz.rounded())) Hz" : "—"))
     }
 }
 
