@@ -477,8 +477,10 @@ private func value(for object: AudioObjectID,
         case kAudioDevicePropertyDeviceIsAlive: return .uint32(1)
         case kAudioDevicePropertyDeviceIsRunning:
             return .uint32(sv_atomic_load_u64(gIOCount) > 0 ? 1 : 0)
-        case kAudioDevicePropertyDeviceCanBeDefaultDevice,
-             kAudioDevicePropertyDeviceCanBeDefaultSystemDevice: return .uint32(1)
+        case kAudioDevicePropertyDeviceCanBeDefaultDevice:
+            return .uint32(scope == kAudioObjectPropertyScopeOutput ? 0 : 1)
+        case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
+            return .uint32(0)
         case kAudioDevicePropertyLatency, kAudioDevicePropertySafetyOffset, kAudioDevicePropertyIsHidden:
             return .uint32(0)
         case kAudioObjectPropertyControlList: return .empty

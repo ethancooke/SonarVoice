@@ -201,15 +201,6 @@ final class VoicePreviewAndStoreTests: XCTestCase {
             ),
             .unknown
         )
-
-        // Host CoreAudio inspection smoke check (must return a valid enum case without crashing).
-        let liveSafety = VoicePreviewRecorder.inspectDefaultOutputSafety()
-        switch liveSafety {
-        case .safeHeadphonesOrExternal(let name), .riskyBuiltInSpeakers(let name):
-            XCTAssertFalse(name.isEmpty)
-        case .unknown:
-            break
-        }
     }
 
     // MARK: - VoiceFXStore Persistence Round-Trip

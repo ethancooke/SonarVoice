@@ -4,12 +4,58 @@ set -euo pipefail
 
 HAL_DIR="/Library/Audio/Plug-Ins/HAL"
 BUNDLE="${HAL_DIR}/SonarVoice.driver"
+STATE_FILE="/private/var/db/com.sonarvoice.driver.preinstall"
+
+cleanup() {
+  rm -f "${STATE_FILE}"
+}
+trap cleanup EXIT
 
 if [[ -d "${BUNDLE}" ]]; then
   chown -R root:wheel "${BUNDLE}"
   chmod -R go-w "${BUNDLE}"
 fi
 
-# Restart the HAL so the plug-in is scanned. Harmless if coreaudiod is not running.
-killall coreaudiod 2>/dev/null || true
+prev_existed=0
+prev_loaded=0
+prev_digest=""
+prev_team=""
+
+if [[ -f "${STATE_FILE}" ]]; then
+  while IFS='=' read -r key value; do
+    case "${key}" in
+      PREV_EXISTED) prev_existed="${value}" ;;
+      PREV_LOADED)  prev_loaded="${value}" ;;
+      PREV_DIGEST)  prev_digest="${value}" ;;
+      PREV_TEAM)    prev_team="${value}" ;;
+    esac
+  done < "${STATE_FILE}"
+fi
+
+new_digest=""
+new_team=""
+if [[ -f "${BUNDLE}/Contents/Info.plist" ]]; then
+  new_digest="$(/usr/libexec/PlistBuddy -c "Print :SVDriverBuildDigest" "${BUNDLE}/Contents/Info.plist" 2>/dev/null || true)"
+fi
+if [[ -d "${BUNDLE}" ]]; then
+  new_team="$(/usr/bin/codesign -dvv "${BUNDLE}" 2>&1 | /usr/bin/awk -F= '/^TeamIdentifier=/{print $2; exit}' || true)"
+fi
+
+# Skip restarting coreaudiod when an identical, already-loaded driver is being
+# reinstalled (e.g., app-only updates via the all-in-one installer). Restarting
+# coreaudiod interrupts active media playback and can wedge volume controls.
+if [[ "${prev_existed}" == "1" \
+   && "${prev_loaded}" == "1" \
+   && -n "${prev_digest}" \
+   && "${prev_digest}" == "${new_digest}" \
+   && "${prev_team}" == "${new_team}" ]]; then
+  echo "SonarVoice.driver unchanged (digest ${new_digest:0:12}) and already loaded — skipping coreaudiod restart."
+  exit 0
+fi
+
+# First-time install, updated driver build, signing change, or driver not yet loaded:
+# ask launchd to bounce coreaudiod once so macOS Core Audio HAL loads the plug-in.
+/bin/launchctl kickstart -kp system/com.apple.audio.coreaudiod >/dev/null 2>&1 \
+  || /usr/bin/killall coreaudiod 2>/dev/null \
+  || true
 exit 0

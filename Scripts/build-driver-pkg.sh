@@ -68,6 +68,10 @@ else
     exit 1
   fi
 
+  DRIVER_DIGEST="$(bash "${ROOT}/Scripts/driver-digest.sh")"
+  /usr/libexec/PlistBuddy -c "Set :SVDriverBuildDigest ${DRIVER_DIGEST}" "${DRIVER}/Contents/Info.plist" 2>/dev/null \
+    || /usr/libexec/PlistBuddy -c "Add :SVDriverBuildDigest string ${DRIVER_DIGEST}" "${DRIVER}/Contents/Info.plist"
+
   xattr -cr "${DRIVER}"
 
   DRIVER_BIN="${DRIVER}/Contents/MacOS/SonarVoice"

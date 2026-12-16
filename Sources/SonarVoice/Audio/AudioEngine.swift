@@ -724,6 +724,11 @@ final class SonarVoiceAudioEngine: AudioEngineProtocol {
     }
 
     private func setBufferFrameSize(_ frames: UInt32, on deviceID: AudioObjectID) {
+        let current = AudioDeviceUtils.bufferFrameSize(deviceID)
+        if AudioDeviceUtils.shouldKeepBufferFrameSize(current), let current {
+            deviceLogger.info("Keeping device buffer frame size (\(current) frames)")
+            return
+        }
         var addr = AudioDeviceUtils.address(kAudioDevicePropertyBufferFrameSize)
         var value = frames
         let status = AudioObjectSetPropertyData(deviceID, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value)

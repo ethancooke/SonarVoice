@@ -29,9 +29,17 @@ public final class AudioSystemListenerToken {
 
     deinit {
         guard registered else { return }
-        var addr = AudioDeviceUtils.address(selector)
-        _ = AudioObjectRemovePropertyListenerBlock(
-            AudioObjectID(kAudioObjectSystemObject), &addr, queue, block)
+        let selector = self.selector
+        let queue = self.queue
+        let block = self.block
+        let removalQueue = (queue === DispatchQueue.main)
+            ? DispatchQueue.global(qos: .utility)
+            : queue
+        removalQueue.async {
+            var addr = AudioDeviceUtils.address(selector)
+            _ = AudioObjectRemovePropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject), &addr, queue, block)
+        }
     }
 }
 
@@ -167,6 +175,25 @@ public enum AudioDeviceUtils {
 
     public static func deviceName(_ deviceID: AudioDeviceID) -> String? {
         copyStringProperty(deviceID, selector: kAudioObjectPropertyName)
+    }
+
+    /// Healthy range of hardware IO buffer frame sizes (at 44.1 / 48 kHz: ~1.3–23 ms).
+    /// When a device is already within this range we keep its existing buffer size
+    /// instead of mutating a device-wide property shared with other audio clients.
+    public static let acceptableBufferFrameRange: ClosedRange<UInt32> = 64...1024
+
+    public static func shouldKeepBufferFrameSize(_ currentFrames: UInt32?) -> Bool {
+        guard let currentFrames else { return false }
+        return acceptableBufferFrameRange.contains(currentFrames)
+    }
+
+    public static func bufferFrameSize(_ deviceID: AudioDeviceID) -> UInt32? {
+        var addr = address(kAudioDevicePropertyBufferFrameSize)
+        var frames: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        let status = AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &frames)
+        guard status == noErr, frames > 0 else { return nil }
+        return frames
     }
 
     public static func nominalSampleRate(_ deviceID: AudioDeviceID) -> Double? {

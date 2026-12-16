@@ -485,6 +485,56 @@ final class CapturedInputBindingTests: XCTestCase {
         XCTAssertNil(model.micBindingSaveError)
         XCTAssertEqual(fixture.store.loadAll()["uid-scarlett"]?.channelMode, .sum)
     }
+
+    func testAsyncDeviceDiscoveryDoesNotBlockMainThreadInit() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanup() }
+        let queue = DispatchQueue(label: "com.sonarvoice.tests.device-discovery")
+        let gate = DispatchSemaphore(value: 0)
+        var catalog = fixture.devices.catalog()
+        let baseDevices = catalog.devices
+        catalog.devices = {
+            gate.wait()
+            return baseDevices()
+        }
+        catalog.discoveryQueue = queue
+
+        let model = AppModel(
+            audioEngine: fixture.engine,
+            profileManager: fixture.manager,
+            micBindingStore: fixture.store,
+            deviceCatalog: catalog)
+
+        // Init returned immediately without blocking on CoreAudio discovery.
+        XCTAssertTrue(model.inputDevices.isEmpty)
+        XCTAssertNil(model.currentInputUID)
+
+        // Unblock background discovery, wait for serial queue to finish, then drain main queue.
+        gate.signal()
+        await withCheckedContinuation { continuation in
+            queue.async {
+                DispatchQueue.main.async {
+                    continuation.resume()
+                }
+            }
+        }
+
+        XCTAssertEqual(model.inputDevices.count, 2)
+        XCTAssertEqual(model.currentInputUID, "uid-scarlett")
+        XCTAssertEqual(model.currentProfile.id, fixture.scarlettProfile.id)
+        XCTAssertEqual(model.inputChannelMode, .channel2)
+    }
+
+    func testShouldKeepBufferFrameSizePolicy() {
+        XCTAssertFalse(AudioDeviceUtils.shouldKeepBufferFrameSize(nil))
+        XCTAssertFalse(AudioDeviceUtils.shouldKeepBufferFrameSize(0))
+        XCTAssertFalse(AudioDeviceUtils.shouldKeepBufferFrameSize(32))
+        XCTAssertTrue(AudioDeviceUtils.shouldKeepBufferFrameSize(64))
+        XCTAssertTrue(AudioDeviceUtils.shouldKeepBufferFrameSize(256))
+        XCTAssertTrue(AudioDeviceUtils.shouldKeepBufferFrameSize(512))
+        XCTAssertTrue(AudioDeviceUtils.shouldKeepBufferFrameSize(1024))
+        XCTAssertFalse(AudioDeviceUtils.shouldKeepBufferFrameSize(2048))
+    }
 }
 
 private final class FakeInputDevices {

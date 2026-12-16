@@ -122,6 +122,7 @@ final class AppModel {
         set { select(SelectedInput(uid: newValue)) }
     }
     private var selectedInput = SelectedInput.systemDefault
+    private var cachedDefaultInputUID: String?
     @ObservationIgnored private var suppressBindingPersist = false
     @ObservationIgnored private var appliedEngineUID: String?
     @ObservationIgnored private var appliedLiveUID: String?
@@ -278,12 +279,6 @@ final class AppModel {
         updateSpectrumEnabled()
 
         deviceListenerTokens = [
-            deviceCatalog.observeDeviceList { [weak self] in
-                MainActor.assumeIsolated { self?.applyCapturedDevice() }
-            },
-            deviceCatalog.observeDefaultInput { [weak self] in
-                MainActor.assumeIsolated { self?.applyCapturedDevice() }
-            },
             NotificationObserverToken(name: NSApplication.didBecomeActiveNotification) { [weak self] in
                 self?.refreshDriverInstallState()
             },
@@ -292,7 +287,20 @@ final class AppModel {
         if let active = self.profileManager.activeProfile {
             loadProfile(active, bindToMic: false)
         }
-        applyCapturedDevice()
+
+        if let discoveryQueue = deviceCatalog.discoveryQueue {
+            startAsyncDeviceDiscovery(on: discoveryQueue)
+        } else {
+            deviceListenerTokens.append(contentsOf: [
+                deviceCatalog.observeDeviceList { [weak self] in
+                    MainActor.assumeIsolated { self?.applyCapturedDevice() }
+                },
+                deviceCatalog.observeDefaultInput { [weak self] in
+                    MainActor.assumeIsolated { self?.applyCapturedDevice() }
+                },
+            ])
+            applyCapturedDevice()
+        }
 
         if let importIndex = CommandLine.arguments.firstIndex(of: "--import-profile"),
            CommandLine.arguments.indices.contains(importIndex + 1) {
@@ -314,20 +322,85 @@ final class AppModel {
 
     /// UID of the device being captured. Bindings load and save under this key.
     var currentInputUID: String? {
-        selectedInput.liveUID(devices: inputDevices, defaultUID: deviceCatalog.defaultUID())
+        let defaultUID = deviceCatalog.discoveryQueue == nil ? deviceCatalog.defaultUID() : cachedDefaultInputUID
+        return selectedInput.liveUID(devices: inputDevices, defaultUID: defaultUID)
     }
 
     private func select(_ next: SelectedInput) {
         guard next != selectedInput else { return }
         selectedInput = next
-        applyCapturedDevice()
+        if let queue = deviceCatalog.discoveryQueue {
+            reconcileCapturedDevice(defaultUID: cachedDefaultInputUID)
+            scheduleAsyncDeviceDiscovery(on: queue)
+        } else {
+            applyCapturedDevice()
+        }
+    }
+
+    private func startAsyncDeviceDiscovery(on queue: DispatchQueue) {
+        let catalog = deviceCatalog
+        queue.async { [weak self] in
+            guard self != nil else { return }
+            let listToken = catalog.observeDeviceList { [weak self] in
+                let devices = catalog.devices()
+                let defaultUID = catalog.defaultUID()
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.applyDeviceSnapshot(devices: devices, defaultUID: defaultUID)
+                    }
+                }
+            }
+            let defaultToken = catalog.observeDefaultInput { [weak self] in
+                let devices = catalog.devices()
+                let defaultUID = catalog.defaultUID()
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.applyDeviceSnapshot(devices: devices, defaultUID: defaultUID)
+                    }
+                }
+            }
+            let devices = catalog.devices()
+            let defaultUID = catalog.defaultUID()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.deviceListenerTokens.append(contentsOf: [listToken, defaultToken])
+                    self.applyDeviceSnapshot(devices: devices, defaultUID: defaultUID)
+                }
+            }
+        }
+    }
+
+    private func scheduleAsyncDeviceDiscovery(on queue: DispatchQueue) {
+        let catalog = deviceCatalog
+        queue.async { [weak self] in
+            guard self != nil else { return }
+            let devices = catalog.devices()
+            let defaultUID = catalog.defaultUID()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.applyDeviceSnapshot(devices: devices, defaultUID: defaultUID)
+                }
+            }
+        }
     }
 
     private func applyCapturedDevice() {
-        refreshInputDevices()
+        applyDeviceSnapshot(devices: deviceCatalog.devices(), defaultUID: deviceCatalog.defaultUID())
+    }
+
+    private func applyDeviceSnapshot(devices: [AudioInputDevice], defaultUID: String?) {
+        applyDeviceList(devices)
+        if cachedDefaultInputUID != defaultUID {
+            cachedDefaultInputUID = defaultUID
+        }
         refreshDriverInstallState()
+        reconcileCapturedDevice(defaultUID: defaultUID)
+    }
+
+    private func reconcileCapturedDevice(defaultUID: String?) {
         let engineUID = selectedInput.explicitUID(in: inputDevices)
-        let liveUID = selectedInput.liveUID(devices: inputDevices, defaultUID: deviceCatalog.defaultUID())
+        let liveUID = selectedInput.liveUID(devices: inputDevices, defaultUID: defaultUID)
         if engineUID != appliedEngineUID {
             appliedEngineUID = engineUID
             audioEngine.selectInputDevice(uid: engineUID)
@@ -629,7 +702,14 @@ final class AppModel {
     }
 
     func refreshInputDevices() {
-        let devices = deviceCatalog.devices()
+        if let queue = deviceCatalog.discoveryQueue {
+            scheduleAsyncDeviceDiscovery(on: queue)
+            return
+        }
+        applyDeviceList(deviceCatalog.devices())
+    }
+
+    private func applyDeviceList(_ devices: [AudioInputDevice]) {
         if inputDevices != devices {
             inputDevices = devices
         }
@@ -726,6 +806,28 @@ struct InputDeviceCatalog {
     var defaultUID: () -> String?
     var observeDeviceList: (@escaping () -> Void) -> Any
     var observeDefaultInput: (@escaping () -> Void) -> Any
+    /// When non-nil, CoreAudio discovery and HAL listener registration run
+    /// asynchronously on this queue rather than blocking the main thread.
+    var discoveryQueue: DispatchQueue?
+
+    init(
+        devices: @escaping () -> [AudioInputDevice],
+        defaultUID: @escaping () -> String?,
+        observeDeviceList: @escaping (@escaping () -> Void) -> Any,
+        observeDefaultInput: @escaping (@escaping () -> Void) -> Any,
+        discoveryQueue: DispatchQueue? = nil
+    ) {
+        self.devices = devices
+        self.defaultUID = defaultUID
+        self.observeDeviceList = observeDeviceList
+        self.observeDefaultInput = observeDefaultInput
+        self.discoveryQueue = discoveryQueue
+    }
+
+    private static let liveDiscoveryQueue = DispatchQueue(
+        label: "com.sonarvoice.device-discovery",
+        qos: .userInitiated
+    )
 
     static let live = InputDeviceCatalog(
         devices: { AudioDeviceUtils.allInputDevices() },
@@ -734,10 +836,11 @@ struct InputDeviceCatalog {
             return AudioDeviceUtils.deviceUID(id)
         },
         observeDeviceList: { handler in
-            AudioDeviceUtils.addDeviceListChangeListener(handler)
+            AudioDeviceUtils.addDeviceListChangeListener(queue: liveDiscoveryQueue, handler)
         },
         observeDefaultInput: { handler in
-            AudioDeviceUtils.addDefaultInputChangeListener(handler)
-        }
+            AudioDeviceUtils.addDefaultInputChangeListener(queue: liveDiscoveryQueue, handler)
+        },
+        discoveryQueue: liveDiscoveryQueue
     )
 }

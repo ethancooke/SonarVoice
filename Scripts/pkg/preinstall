@@ -1,0 +1,37 @@
+#!/bin/bash
+# pkgbuild --scripts Scripts/pkg  (this file must be named preinstall)
+# Records the currently installed HAL driver's build digest, signing team, and
+# whether coreaudiod already has SonarVoice.driver loaded so postinstall can
+# skip restarting coreaudiod on app-only reinstalls where the driver is unchanged.
+set -euo pipefail
+
+HAL_DIR="/Library/Audio/Plug-Ins/HAL"
+BUNDLE="${HAL_DIR}/SonarVoice.driver"
+STATE_FILE="/private/var/db/com.sonarvoice.driver.preinstall"
+
+prev_existed=0
+prev_loaded=0
+prev_digest=""
+prev_team=""
+
+if [[ -d "${BUNDLE}" ]]; then
+  prev_existed=1
+  if [[ -f "${BUNDLE}/Contents/Info.plist" ]]; then
+    prev_digest="$(/usr/libexec/PlistBuddy -c "Print :SVDriverBuildDigest" "${BUNDLE}/Contents/Info.plist" 2>/dev/null || true)"
+  fi
+  prev_team="$(/usr/bin/codesign -dvv "${BUNDLE}" 2>&1 | /usr/bin/awk -F= '/^TeamIdentifier=/{print $2; exit}' || true)"
+fi
+
+if /usr/bin/pgrep -f "Core Audio Driver \(SonarVoice\.driver\)" >/dev/null 2>&1; then
+  prev_loaded=1
+fi
+
+umask 077
+cat > "${STATE_FILE}" <<EOF
+PREV_EXISTED=${prev_existed}
+PREV_LOADED=${prev_loaded}
+PREV_DIGEST=${prev_digest}
+PREV_TEAM=${prev_team}
+EOF
+
+exit 0

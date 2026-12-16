@@ -154,10 +154,14 @@ rm -rf "$DRIVER"
 cp -R "$BUILT_DRIVER" "$DRIVER"
 rm -rf "$DRIVER_DERIVED"
 
-# Keep the HAL driver plist version locked to the app version before signing so
-# in-app version checks never report a newly installed driver as outdated.
+# Keep the HAL driver plist version locked to the app version and stamp a
+# deterministic source digest before signing so app-only reinstalls can skip
+# restarting coreaudiod when the driver itself is unchanged.
+DRIVER_DIGEST="$(bash "$ROOT/Scripts/driver-digest.sh")"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$DRIVER/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" "$DRIVER/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :SVDriverBuildDigest ${DRIVER_DIGEST}" "$DRIVER/Contents/Info.plist" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Add :SVDriverBuildDigest string ${DRIVER_DIGEST}" "$DRIVER/Contents/Info.plist"
 
 xattr -cr "$DRIVER"
 
