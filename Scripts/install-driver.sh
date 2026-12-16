@@ -39,5 +39,25 @@ if ! codesign --verify "${dest}" >/dev/null 2>&1; then
   codesign --force --sign - "${dest}" || true
 fi
 
-killall coreaudiod 2>/dev/null || true
+# Always restart AirPlayXPCHelper and coreaudiod together so macOS 26+
+# AirPlayXPCHelper cannot get stuck in a remote-driver re-registration loop.
+old_pids=()
+while IFS= read -r pid; do [[ -n "${pid}" ]] && old_pids+=("${pid}"); done < <(/usr/bin/pgrep -x AirPlayXPCHelper 2>/dev/null || true)
+while IFS= read -r pid; do [[ -n "${pid}" ]] && old_pids+=("${pid}"); done < <(/usr/bin/pgrep -x coreaudiod 2>/dev/null || true)
+
+if [[ ${#old_pids[@]} -gt 0 ]]; then
+  kill -TERM "${old_pids[@]}" 2>/dev/null || true
+  for _ in {1..12}; do
+    alive=0
+    for pid in "${old_pids[@]}"; do
+      if kill -0 "${pid}" 2>/dev/null; then alive=1; break; fi
+    done
+    (( alive == 0 )) && break
+    sleep 0.25
+  done
+  for pid in "${old_pids[@]}"; do
+    kill -0 "${pid}" 2>/dev/null && kill -KILL "${pid}" 2>/dev/null || true
+  done
+  sleep 1
+fi
 echo "Installed. Check Audio MIDI Setup for \"SonarVoice Mic\"."

@@ -267,6 +267,7 @@ cat > "$PKG_RESOURCES/welcome.html" <<EOF
     <li><strong>SonarVoice Mic</strong> virtual audio driver in <code>/Library/Audio/Plug-Ins/HAL/</code></li>
   </ul>
   <p>After installation, open SonarVoice, grant Microphone access, and choose <strong>SonarVoice Mic</strong> as your input in Zoom, Discord, Meet, or OBS.</p>
+  <p style="color:#666;">Note: First-time driver setup briefly resets macOS audio for 1–2 seconds (any playing audio may pause momentarily). Future app-only updates skip restarting audio completely.</p>
 </body>
 </html>
 EOF

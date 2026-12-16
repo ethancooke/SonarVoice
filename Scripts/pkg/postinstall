@@ -41,21 +41,69 @@ if [[ -d "${BUNDLE}" ]]; then
   new_team="$(/usr/bin/codesign -dvv "${BUNDLE}" 2>&1 | /usr/bin/awk -F= '/^TeamIdentifier=/{print $2; exit}' || true)"
 fi
 
-# Skip restarting coreaudiod when an identical, already-loaded driver is being
-# reinstalled (e.g., app-only updates via the all-in-one installer). Restarting
-# coreaudiod interrupts active media playback and can wedge volume controls.
+# Skip restarting Core Audio when an identical, already-loaded driver is being
+# reinstalled (e.g., app-only updates via the all-in-one installer).
 if [[ "${prev_existed}" == "1" \
    && "${prev_loaded}" == "1" \
    && -n "${prev_digest}" \
    && "${prev_digest}" == "${new_digest}" \
    && "${prev_team}" == "${new_team}" ]]; then
-  echo "SonarVoice.driver unchanged (digest ${new_digest:0:12}) and already loaded — skipping coreaudiod restart."
+  echo "SonarVoice.driver unchanged (digest ${new_digest:0:12}) and already loaded — skipping Core Audio restart."
   exit 0
 fi
 
-# First-time install, updated driver build, signing change, or driver not yet loaded:
-# ask launchd to bounce coreaudiod once so macOS Core Audio HAL loads the plug-in.
-/bin/launchctl kickstart -kp system/com.apple.audio.coreaudiod >/dev/null 2>&1 \
-  || /usr/bin/killall coreaudiod 2>/dev/null \
-  || true
+# First-time install, updated driver build, signing change, or driver not yet loaded.
+# Always cycle AirPlayXPCHelper and coreaudiod together: on macOS 26+, restarting
+# coreaudiod alone can leave AirPlayXPCHelper stuck in a tight remote-driver
+# re-registration loop that spikes CPU system-wide.
+reload_coreaudio_pair() {
+  local -a old_pids=()
+  local pid
+  while IFS= read -r pid; do
+    [[ -n "${pid}" ]] && old_pids+=("${pid}")
+  done < <(/usr/bin/pgrep -x AirPlayXPCHelper 2>/dev/null || true)
+
+  while IFS= read -r pid; do
+    [[ -n "${pid}" ]] && old_pids+=("${pid}")
+  done < <(/usr/bin/pgrep -x coreaudiod 2>/dev/null || true)
+
+  if [[ ${#old_pids[@]} -eq 0 ]]; then
+    return 0
+  fi
+
+  # Polite SIGTERM to both daemons together first.
+  kill -TERM "${old_pids[@]}" 2>/dev/null || true
+
+  # Wait up to 3 seconds for those exact old PIDs to exit cleanly.
+  local waited=0
+  local still_alive=0
+  while (( waited < 12 )); do
+    still_alive=0
+    for pid in "${old_pids[@]}"; do
+      if kill -0 "${pid}" 2>/dev/null; then
+        still_alive=1
+        break
+      fi
+    done
+    if (( still_alive == 0 )); then
+      break
+    fi
+    sleep 0.25
+    waited=$((waited + 1))
+  done
+
+  # Only force-kill any original PID that refused to exit; never touch newly respawned PIDs.
+  if (( still_alive == 1 )); then
+    for pid in "${old_pids[@]}"; do
+      if kill -0 "${pid}" 2>/dev/null; then
+        kill -KILL "${pid}" 2>/dev/null || true
+      fi
+    done
+  fi
+
+  # Give launchd a moment to bring coreaudiod back up cleanly.
+  sleep 1
+}
+
+reload_coreaudio_pair
 exit 0
