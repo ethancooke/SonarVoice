@@ -2,40 +2,93 @@ import SwiftUI
 
 /// Audio-interface-style segmented LED ladder (green → amber → red).
 /// Unlit segments stay faintly visible as ghost LEDs. The top red LED is the
-/// sticky clip latch. Drawn with Canvas + TimelineView at ~30 fps so slider
-/// tracking does not stall it via `@Observable` body churn alone — peak
-/// values still come from AppModel, so the meter is a leaf view.
+/// sticky clip latch.
+///
+/// Performance: `LiveLadderMeter` polls a non-`@Observable` closure from
+/// `TimelineView` (~30 fps, paused when inactive) and passes only the discrete
+/// `litCount` (`0...segmentCount-1`) and `clipLatched` flag into the `Canvas`
+/// leaf, so steady or silent frames trigger zero redraws and never invalidate
+/// parent containers or `NSWindow` layout.
+struct LiveLadderMeter: View {
+    let isActive: Bool
+    let readPeakDBFS: () -> Float
+    let clipLatched: Bool
+    var floorDBFS: Float = AppModel.outputMeterFloorDBFS
+    var segmentCount: Int = MeterLadder.segmentCount
+
+    var body: some View {
+        Group {
+            if isActive {
+                TimelineView(.periodic(from: .now, by: MeterLadder.drawInterval)) { _ in
+                    let lit = MeterLadder.litCount(
+                        peakDBFS: readPeakDBFS(),
+                        segmentCount: segmentCount,
+                        floorDBFS: floorDBFS
+                    )
+                    LadderMeterCanvas(
+                        litCount: lit,
+                        clipLatched: clipLatched,
+                        segmentCount: segmentCount
+                    )
+                }
+            } else {
+                LadderMeterCanvas(
+                    litCount: 0,
+                    clipLatched: clipLatched,
+                    segmentCount: segmentCount
+                )
+            }
+        }
+        .accessibilityElement()
+        .accessibilityValue(clipLatched ? "clipping" : "level meter")
+    }
+}
+
+/// Static-value wrapper retained for previews / tests.
 struct LadderMeter: View {
     var peakDBFS: Float
     var holdDBFS: Float
     var clipLatched: Bool
     var floorDBFS: Float = AppModel.outputMeterFloorDBFS
-    var segmentCount: Int = 12
+    var segmentCount: Int = MeterLadder.segmentCount
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: MeterLadder.drawInterval)) { _ in
-            Canvas { context, size in
-                let n = max(segmentCount, 4)
-                let gap: CGFloat = 2
-                let segmentHeight = max(2, (size.height - gap * CGFloat(n - 1)) / CGFloat(n))
-                for i in 0..<n {
-                    let y = size.height - CGFloat(i + 1) * segmentHeight - CGFloat(i) * gap
-                    let rect = CGRect(x: 0, y: y, width: size.width, height: segmentHeight)
-                    let on = MeterLadder.segmentIsOn(
-                        index: i,
-                        peakDBFS: peakDBFS,
-                        clipLatched: clipLatched,
-                        segmentCount: n,
-                        floorDBFS: floorDBFS)
-                    let color = segmentColor(index: i, count: n, on: on, isClip: i == n - 1 && clipLatched)
-                    context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(color))
-                }
-            }
-        }
+        let lit = MeterLadder.litCount(
+            peakDBFS: peakDBFS,
+            segmentCount: segmentCount,
+            floorDBFS: floorDBFS
+        )
+        LadderMeterCanvas(
+            litCount: lit,
+            clipLatched: clipLatched,
+            segmentCount: segmentCount
+        )
         .accessibilityElement()
         .accessibilityValue(clipLatched
             ? "clipping, \(String(format: "%.1f", peakDBFS)) dBFS"
             : "\(String(format: "%.1f", peakDBFS)) dBFS")
+    }
+}
+
+private struct LadderMeterCanvas: View, Equatable {
+    let litCount: Int
+    let clipLatched: Bool
+    let segmentCount: Int
+
+    var body: some View {
+        Canvas { context, size in
+            let n = max(segmentCount, 4)
+            let gap: CGFloat = 2
+            let segmentHeight = max(2, (size.height - gap * CGFloat(n - 1)) / CGFloat(n))
+            for i in 0..<n {
+                let y = size.height - CGFloat(i + 1) * segmentHeight - CGFloat(i) * gap
+                let rect = CGRect(x: 0, y: y, width: size.width, height: segmentHeight)
+                let isClipSlot = i == n - 1
+                let on = isClipSlot ? clipLatched : (i < litCount)
+                let color = segmentColor(index: i, count: n, on: on, isClip: isClipSlot && clipLatched)
+                context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(color))
+            }
+        }
     }
 
     private func segmentColor(index: Int, count: Int, on: Bool, isClip: Bool) -> Color {

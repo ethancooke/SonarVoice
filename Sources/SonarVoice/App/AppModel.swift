@@ -16,7 +16,14 @@ enum MainWorkspaceTab: String, CaseIterable, Identifiable {
 @MainActor
 @Observable
 final class AppModel {
-    var selectedTab: MainWorkspaceTab = .parametricEQ
+    var selectedTab: MainWorkspaceTab = .parametricEQ {
+        didSet {
+            guard oldValue != selectedTab else { return }
+            updateSpectrumEnabled()
+            syncOutputLevelPolling(for: engineState)
+            voiceFXBridge?.setVoiceFXTabVisible(selectedTab == .voiceFX)
+        }
+    }
     var isBypassed: Bool = false
     var engineState: AudioEngineState = .idle
     var virtualMicStatus: VirtualMicSinkStatus = .idle
@@ -71,12 +78,14 @@ final class AppModel {
     private static let virtualMicChannelModeKey = "virtualMicChannelMode"
 
     // MARK: - Dual meters (input pre-EQ, output post-EQ/pre-sink)
+    // Peak values are non-observed so 20 Hz polling never invalidates parent
+    // SwiftUI panels or triggers NSWindow layout; LiveLadderMeter polls them directly.
 
-    var inputPeakDBFS: Float = -120
-    var inputPeakHoldDBFS: Float = -120
+    @ObservationIgnored var inputPeakDBFS: Float = -120
+    @ObservationIgnored var inputPeakHoldDBFS: Float = -120
     var inputClipActive: Bool = false
-    var outputPeakDBFS: Float = -120
-    var outputPeakHoldDBFS: Float = -120
+    @ObservationIgnored var outputPeakDBFS: Float = -120
+    @ObservationIgnored var outputPeakHoldDBFS: Float = -120
     var outputClipActive: Bool = false
     var metersVisible: Bool = false {
         didSet {
@@ -151,7 +160,8 @@ final class AppModel {
     }
 
     private func updateSpectrumEnabled() {
-        let displayOpen = spectrumViewVisible || menuBarVisualizerVisible
+        let eqSpectrumVisible = spectrumViewVisible && selectedTab == .parametricEQ
+        let displayOpen = eqSpectrumVisible || menuBarVisualizerVisible
         let enabled = visualizationsEnabled && displayOpen
         audioEngine.setSpectrumEnabled(enabled)
         if !enabled {
@@ -496,7 +506,7 @@ final class AppModel {
         case .running:
             if MeterLadder.shouldPoll(
                 engineRunning: true,
-                mainMetersVisible: metersVisible,
+                mainMetersVisible: metersVisible && selectedTab == .parametricEQ,
                 menuBarMeterVisible: menuBarMeterVisible) {
                 startOutputLevelPolling()
             } else {
@@ -524,8 +534,8 @@ final class AppModel {
                 self?.pollLevels()
             }
         }
-        timer.tolerance = 0.01
-        RunLoop.main.add(timer, forMode: .common)
+        timer.tolerance = 0.015
+        RunLoop.main.add(timer, forMode: .default)
         outputLevelTimer = timer
         pollLevels()
     }

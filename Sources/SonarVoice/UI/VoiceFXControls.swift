@@ -31,13 +31,29 @@ struct VoiceFXCard<Content: View>: View {
     }
 }
 
-struct VoiceFXModuleSection<Content: View>: View {
+struct VoiceFXModuleSection<Badge: View, Content: View>: View {
     let controller: VoiceFXController
     let title: String
     let keyPath: WritableKeyPath<VoiceFXSettings, Bool>
-    var badgeText: String?
     var helpText: String?
+    let badge: Badge
     @ViewBuilder let content: () -> Content
+
+    init(
+        controller: VoiceFXController,
+        title: String,
+        keyPath: WritableKeyPath<VoiceFXSettings, Bool>,
+        helpText: String? = nil,
+        badge: Badge,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.controller = controller
+        self.title = title
+        self.keyPath = keyPath
+        self.helpText = helpText
+        self.badge = badge
+        self.content = content
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -48,15 +64,8 @@ struct VoiceFXModuleSection<Content: View>: View {
                 ))
                 .font(.subheadline.weight(.medium))
 
-                if let badgeText {
-                    Spacer(minLength: 4)
-                    Text(badgeText)
-                        .font(.system(.caption2, design: .monospaced).weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.07), in: Capsule())
-                }
+                Spacer(minLength: 4)
+                badge
             }
             .contentShape(Rectangle())
             .help(helpText ?? "")
@@ -64,6 +73,39 @@ struct VoiceFXModuleSection<Content: View>: View {
             VStack(spacing: 4) { content() }
                 .opacity(controller.settings[keyPath: keyPath] ? 1.0 : 0.55)
         }
+    }
+}
+
+extension VoiceFXModuleSection where Badge == EmptyView {
+    init(
+        controller: VoiceFXController,
+        title: String,
+        keyPath: WritableKeyPath<VoiceFXSettings, Bool>,
+        helpText: String? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.init(
+            controller: controller,
+            title: title,
+            keyPath: keyPath,
+            helpText: helpText,
+            badge: EmptyView(),
+            content: content
+        )
+    }
+}
+
+/// Leaf badge isolating 10 Hz meter reads from parent slider cards.
+struct VoiceFXMeterBadge: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(.caption2, design: .monospaced).weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.primary.opacity(0.07), in: Capsule())
     }
 }
 

@@ -154,14 +154,12 @@ struct MenuBarMiniMeter: View {
         HStack(alignment: .bottom, spacing: 16) {
             channel(
                 title: "In",
-                peak: appModel.inputPeakDBFS,
-                hold: appModel.inputPeakHoldDBFS,
+                readPeak: { appModel.inputPeakDBFS },
                 clip: appModel.inputClipActive,
                 clear: appModel.clearInputClipIndicator)
             channel(
                 title: "Out",
-                peak: appModel.outputPeakDBFS,
-                hold: appModel.outputPeakHoldDBFS,
+                readPeak: { appModel.outputPeakDBFS },
                 clip: appModel.outputClipActive,
                 clear: appModel.clearOutputClipIndicator)
         }
@@ -173,13 +171,15 @@ struct MenuBarMiniMeter: View {
 
     private func channel(
         title: String,
-        peak: Float,
-        hold: Float,
+        readPeak: @escaping () -> Float,
         clip: Bool,
         clear: @escaping () -> Void
     ) -> some View {
         VStack(spacing: 2) {
-            LadderMeter(peakDBFS: peak, holdDBFS: hold, clipLatched: clip)
+            LiveLadderMeter(
+                isActive: appModel.isProcessing,
+                readPeakDBFS: readPeak,
+                clipLatched: clip)
                 .frame(width: 16, height: 70)
                 .accessibilityLabel(title == "In" ? "Input level" : "Output level")
             Text(title)

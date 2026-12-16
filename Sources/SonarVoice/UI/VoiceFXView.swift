@@ -344,19 +344,36 @@ private struct VoiceFXMacroDeck: View {
 
 // MARK: - Modular FX Rack Cards (#1–#12)
 
-private struct VoiceFXPitchCard: View {
+private struct VoiceFXPitchBadge: View {
     let controller: VoiceFXController
 
     var body: some View {
         let hz = controller.meters.detectedPitchHz
-        let pitchBadge = "Pitch: " + (hz > 0 ? "\(Int(hz.rounded())) Hz" : "—")
+        VoiceFXMeterBadge(text: "Pitch: " + (hz > 0 ? "\(Int(hz.rounded())) Hz" : "—"))
+    }
+}
+
+private struct VoiceFXGRBadge: View {
+    let controller: VoiceFXController
+    let keyPath: KeyPath<VoiceFXMeterSnapshot, Float>
+
+    var body: some View {
+        let grDB = max(0.0, Double(controller.meters[keyPath: keyPath]))
+        VoiceFXMeterBadge(text: String(format: "GR -%.1f dB", grDB))
+    }
+}
+
+private struct VoiceFXPitchCard: View {
+    let controller: VoiceFXController
+
+    var body: some View {
         VoiceFXCard(title: "Pitch, Formant & Sub-Octave", iconName: "waveform.path.ecg", helpText: VoiceFXHelp.pitchCard) {
             VoiceFXModuleSection(
                 controller: controller,
                 title: "Enable Pitch & Layering",
                 keyPath: \.pitchEnabled,
-                badgeText: pitchBadge,
-                helpText: VoiceFXHelp.pitchSection
+                helpText: VoiceFXHelp.pitchSection,
+                badge: VoiceFXPitchBadge(controller: controller)
             ) {
                 VoiceFXSettingSlider(controller, \.pitchSemitones, .pitchSemitones)
                 VoiceFXSettingSlider(controller, \.formantShiftSemitones, .formantShift)
@@ -379,8 +396,8 @@ private struct VoiceFXDynamicsCard: View {
                     controller: controller,
                     title: "Pre-FX Noise Gate",
                     keyPath: \.gateEnabled,
-                    badgeText: grText(controller.meters.gateReductionDB),
-                    helpText: VoiceFXHelp.gateSection
+                    helpText: VoiceFXHelp.gateSection,
+                    badge: VoiceFXGRBadge(controller: controller, keyPath: \.gateReductionDB)
                 ) {
                     VoiceFXSettingSlider(controller, \.gateThresholdDB, .gateThreshold)
                     VoiceFXSettingSlider(controller, \.gateReleaseMs, .gateRelease)
@@ -390,8 +407,8 @@ private struct VoiceFXDynamicsCard: View {
                     controller: controller,
                     title: "Vocal Compressor",
                     keyPath: \.compressorEnabled,
-                    badgeText: grText(controller.meters.compressorReductionDB),
-                    helpText: VoiceFXHelp.compressorSection
+                    helpText: VoiceFXHelp.compressorSection,
+                    badge: VoiceFXGRBadge(controller: controller, keyPath: \.compressorReductionDB)
                 ) {
                     VoiceFXSettingSlider(controller, \.compressorThresholdDB, .compThreshold)
                     VoiceFXSettingSlider(controller, \.compressorRatio, .compRatio)
@@ -402,8 +419,8 @@ private struct VoiceFXDynamicsCard: View {
                     controller: controller,
                     title: "Dynamic De-Esser",
                     keyPath: \.deEsserEnabled,
-                    badgeText: grText(controller.meters.deEsserReductionDB),
-                    helpText: VoiceFXHelp.deEsserSection
+                    helpText: VoiceFXHelp.deEsserSection,
+                    badge: VoiceFXGRBadge(controller: controller, keyPath: \.deEsserReductionDB)
                 ) {
                     VoiceFXSettingSlider(controller, \.deEsserFrequencyHz, .deEsserFreq)
                     VoiceFXSettingSlider(controller, \.deEsserThresholdDB, .deEsserThreshold)
@@ -411,10 +428,6 @@ private struct VoiceFXDynamicsCard: View {
                 }
             }
         }
-    }
-
-    private func grText(_ grDB: Float) -> String {
-        String(format: "GR -%.1f dB", max(0.0, Double(grDB)))
     }
 }
 

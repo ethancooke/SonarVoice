@@ -1,17 +1,25 @@
 import SwiftUI
 
 /// Live pre + post spectrum traces behind the EQ response curve.
-/// TimelineView + Canvas at ~30 Hz of analyzer data polled from SpectrumFeed
-/// (not bound as `@Observable` arrays on ContentView).
+/// TimelineView + Canvas at ~20 Hz of analyzer data polled from SpectrumFeed
+/// (not bound as `@Observable` arrays on ContentView), automatically paused
+/// whenever the engine is idle or the Parametric EQ tab is hidden.
 struct SpectrumView: View {
     @Environment(AppModel.self) private var appModel
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1.0 / 30.0)) { _ in
-            SpectrumCanvas(
-                feed: appModel.spectrumFeed,
-                generation: appModel.spectrumFeed.currentGeneration
-            )
+        let isActive = appModel.isProcessing && appModel.selectedTab == .parametricEQ
+        Group {
+            if isActive {
+                TimelineView(.periodic(from: .now, by: 1.0 / 20.0)) { _ in
+                    SpectrumCanvas(
+                        feed: appModel.spectrumFeed,
+                        generation: appModel.spectrumFeed.currentGeneration
+                    )
+                }
+            } else {
+                Color.clear
+            }
         }
         .accessibilityLabel("Spectrum analyzer")
     }
@@ -33,30 +41,28 @@ private struct SpectrumCanvas: View {
     var body: some View {
         Canvas { context, size in
             _ = generation
-            var pre: [Float] = []
-            var post: [Float] = []
-            _ = feed.copyPre(into: &pre)
-            _ = feed.copyPost(into: &post)
-            draw(
-                pre,
-                in: &context,
-                size: size,
-                style: TraceStyle(
-                    strokeColor: Color.secondary.opacity(0.55),
-                    lineWidth: 1.25,
-                    fillColor: nil
+            feed.withLockedLevels { pre, post in
+                draw(
+                    pre,
+                    in: &context,
+                    size: size,
+                    style: TraceStyle(
+                        strokeColor: Color.secondary.opacity(0.55),
+                        lineWidth: 1.25,
+                        fillColor: nil
+                    )
                 )
-            )
-            draw(
-                post,
-                in: &context,
-                size: size,
-                style: TraceStyle(
-                    strokeColor: Color.accentColor.opacity(0.80),
-                    lineWidth: 1.6,
-                    fillColor: Color.accentColor.opacity(0.10)
+                draw(
+                    post,
+                    in: &context,
+                    size: size,
+                    style: TraceStyle(
+                        strokeColor: Color.accentColor.opacity(0.80),
+                        lineWidth: 1.6,
+                        fillColor: Color.accentColor.opacity(0.10)
+                    )
                 )
-            )
+            }
         }
     }
 

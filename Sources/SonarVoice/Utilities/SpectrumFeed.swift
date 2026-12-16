@@ -34,6 +34,13 @@ final class SpectrumFeed: @unchecked Sendable {
         publish(pre: [], post: [])
     }
 
+    /// Zero-allocation read access for `Canvas` rendering on the UI thread.
+    func withLockedLevels(_ body: ([Float], [Float]) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        body(preLevels, postLevels)
+    }
+
     /// Copies post-EQ bins into `buffer`, reusing storage when the count matches.
     /// Returns the current generation.
     @discardableResult

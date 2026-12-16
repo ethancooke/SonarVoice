@@ -5,10 +5,12 @@ struct ContentView: View {
     @State private var showingProfileLibrary = false
     @State private var selectedBandID: UUID?
     @State private var dropErrorMessage: String?
+    @State private var hasLoadedVoiceFX = false
     @AppStorage("showBandsPanel") private var showBandsPanel = true
 
     var body: some View {
         @Bindable var model = appModel
+        let isVoiceFX = appModel.selectedTab == .voiceFX
 
         VStack(spacing: 0) {
             WorkspaceTabHeader()
@@ -16,18 +18,35 @@ struct ContentView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 6)
 
-            if appModel.selectedTab == .voiceFX {
-                EngineStatusBanner()
-                    .padding(.horizontal)
-                VoiceFXView(
-                    controller: appModel.voiceFX,
-                    isEngineRunning: appModel.isProcessing,
-                    onStartEngine: { appModel.startEngine() },
-                    shortcutLegend: appModel.voiceFXShortcutLegend
-                )
-            } else {
+            // Keep both tab hierarchies alive after first visit so switching
+            // between Parametric EQ and Voice FX is instant without recreating
+            // AppKit NSSplitView / NSSlider / NSSwitch controls.
+            ZStack {
                 parametricEQSplitView
+                    .opacity(isVoiceFX ? 0 : 1)
+                    .allowsHitTesting(!isVoiceFX)
+                    .accessibilityHidden(isVoiceFX)
+
+                if hasLoadedVoiceFX || isVoiceFX {
+                    VStack(spacing: 0) {
+                        EngineStatusBanner()
+                            .padding(.horizontal)
+                        VoiceFXView(
+                            controller: appModel.voiceFX,
+                            isEngineRunning: appModel.isProcessing,
+                            onStartEngine: { appModel.startEngine() },
+                            shortcutLegend: appModel.voiceFXShortcutLegend
+                        )
+                    }
+                    .opacity(isVoiceFX ? 1 : 0)
+                    .allowsHitTesting(isVoiceFX)
+                    .accessibilityHidden(!isVoiceFX)
+                }
             }
+        }
+        .frame(minWidth: 740, minHeight: 500)
+        .onChange(of: appModel.selectedTab) { _, tab in
+            if tab == .voiceFX { hasLoadedVoiceFX = true }
         }
         .navigationTitle("SonarVoice")
         .toolbar {
@@ -474,12 +493,13 @@ struct MeterAndLimiterPanel: View {
 
     var body: some View {
         @Bindable var model = appModel
+        let metersActive = appModel.isProcessing && appModel.selectedTab == .parametricEQ
         FooterCard("Levels") {
             HStack(alignment: .bottom, spacing: 16) {
                 VStack(spacing: 4) {
-                    LadderMeter(
-                        peakDBFS: appModel.inputPeakDBFS,
-                        holdDBFS: appModel.inputPeakHoldDBFS,
+                    LiveLadderMeter(
+                        isActive: metersActive,
+                        readPeakDBFS: { appModel.inputPeakDBFS },
                         clipLatched: appModel.inputClipActive)
                     .frame(width: 18, height: 88)
                     .accessibilityLabel("Input level")
@@ -494,9 +514,9 @@ struct MeterAndLimiterPanel: View {
                     .help("Input clip: lower interface or macOS input gain. Analog clipping cannot be undone.")
                 }
                 VStack(spacing: 4) {
-                    LadderMeter(
-                        peakDBFS: appModel.outputPeakDBFS,
-                        holdDBFS: appModel.outputPeakHoldDBFS,
+                    LiveLadderMeter(
+                        isActive: metersActive,
+                        readPeakDBFS: { appModel.outputPeakDBFS },
                         clipLatched: appModel.outputClipActive)
                     .frame(width: 18, height: 88)
                     .accessibilityLabel("Output level")

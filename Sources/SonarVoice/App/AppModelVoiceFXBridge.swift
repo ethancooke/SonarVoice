@@ -10,6 +10,8 @@ final class AppModelVoiceFXBridge {
     private let store: VoiceFXStore?
     private weak var engine: AudioEngineProtocol?
     private var telemetryTimer: Timer?
+    private var isEngineRunning = false
+    private var isVoiceFXTabVisible = false
     private var autoPlayWhenRecordingCompletes = false
     private let logger = Logger(subsystem: "com.sonarvoice.app", category: "VoiceFX")
 
@@ -42,9 +44,10 @@ final class AppModelVoiceFXBridge {
     }
 
     func handleEngineStateChange(_ state: AudioEngineState) {
+        isEngineRunning = (state == .running)
         switch state {
         case .running:
-            startTelemetryPolling()
+            syncTelemetryPolling()
         case .idle, .starting, .failed:
             stopTelemetryPolling()
             controller.meters = .zero
@@ -54,9 +57,34 @@ final class AppModelVoiceFXBridge {
         }
     }
 
+    func setVoiceFXTabVisible(_ visible: Bool) {
+        guard isVoiceFXTabVisible != visible else { return }
+        isVoiceFXTabVisible = visible
+        syncTelemetryPolling()
+    }
+
+    private func syncTelemetryPolling() {
+        let previewActive: Bool
+        switch controller.previewStatus {
+        case .recording, .playing: previewActive = true
+        case .idle, .ready:        previewActive = false
+        }
+        let needsMeters = isEngineRunning && isVoiceFXTabVisible && controller.settings.isEnabled
+        if needsMeters || previewActive || autoPlayWhenRecordingCompletes {
+            startTelemetryPolling()
+        } else {
+            stopTelemetryPolling()
+            if controller.meters != .zero {
+                controller.meters = .zero
+            }
+        }
+    }
+
     private func wireCallbacks(enableGlobalHotkeys: Bool) {
         controller.onApplySettings = { [weak self] settings in
-            self?.engine?.applyVoiceFX(settings)
+            guard let self else { return }
+            self.engine?.applyVoiceFX(settings)
+            self.syncTelemetryPolling()
         }
         controller.onPersist = { [weak self] in
             self?.persistCurrentState()
@@ -139,13 +167,13 @@ final class AppModelVoiceFXBridge {
 
     private func startTelemetryPolling() {
         guard telemetryTimer == nil else { return }
-        let timer = Timer(timeInterval: 1.0 / 15.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0 / 10.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.pollTelemetry()
             }
         }
-        timer.tolerance = 0.015
-        RunLoop.main.add(timer, forMode: .common)
+        timer.tolerance = 0.02
+        RunLoop.main.add(timer, forMode: .default)
         telemetryTimer = timer
     }
 
@@ -156,9 +184,19 @@ final class AppModelVoiceFXBridge {
 
     private func pollTelemetry() {
         guard let engine else { return }
-        let meters = controller.settings.isEnabled ? engine.latestVoiceFXMeters() : .zero
-        if controller.meters != meters {
-            controller.meters = meters
+        if isEngineRunning && isVoiceFXTabVisible && controller.settings.isEnabled {
+            let raw = engine.latestVoiceFXMeters()
+            let quantized = VoiceFXMeterSnapshot(
+                gateReductionDB: (raw.gateReductionDB * 10.0).rounded() / 10.0,
+                compressorReductionDB: (raw.compressorReductionDB * 10.0).rounded() / 10.0,
+                deEsserReductionDB: (raw.deEsserReductionDB * 10.0).rounded() / 10.0,
+                detectedPitchHz: raw.detectedPitchHz.rounded()
+            )
+            if controller.meters != quantized {
+                controller.meters = quantized
+            }
+        } else if controller.meters != .zero {
+            controller.meters = .zero
         }
         let status = engine.voicePreviewStatus()
         if controller.previewStatus != status {
@@ -170,5 +208,6 @@ final class AppModelVoiceFXBridge {
                 controller.previewStatus = engine.voicePreviewStatus()
             }
         }
+        syncTelemetryPolling()
     }
 }

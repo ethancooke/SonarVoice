@@ -10,8 +10,8 @@ struct SonarVoiceApp: App {
             ContentView()
                 .environment(appModel)
         }
-        .windowResizability(.contentSize)
-        .defaultSize(width: 980, height: 620)
+        .windowResizability(.automatic)
+        .defaultSize(width: 980, height: 640)
         .windowToolbarStyle(.unified)
         .commands {
             CommandMenu("Profiles") {

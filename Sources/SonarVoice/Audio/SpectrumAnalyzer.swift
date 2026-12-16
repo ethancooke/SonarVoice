@@ -10,7 +10,7 @@ import os.log
 /// Analysis side: timer on a utility queue → spectrum bins via `onSnapshot`.
 final class SpectrumAnalyzer {
 
-    static let updateRate = 30.0
+    static let updateRate = 20.0
 
     /// ~5.86 Hz/bin yields 8192-pt FFT at 44.1/48 kHz (~170 ms window — twice as
     /// responsive for live speech as 16384-pt while still resolving low bands cleanly)
