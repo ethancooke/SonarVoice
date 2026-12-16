@@ -114,18 +114,44 @@ struct VoiceFXCard<Content: View>: View {
     let iconName: String
     var helpText: String?
     var hoverGuide: VoiceFXHoverGuide?
+    var collapsible: Bool = false
+    var collapsedSummary: String?
     @ViewBuilder let content: () -> Content
+
+    @State private var isExpanded = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
-                Label(title, systemImage: iconName)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                if collapsible {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.14)) { isExpanded.toggle() }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                                .frame(width: 10)
+                            Label(title, systemImage: iconName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(isExpanded ? "Collapse \(title)" : "Expand \(title)")
+                } else {
+                    Label(title, systemImage: iconName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
                 if let helpText {
                     VoiceFXHelpButton(title: title, text: helpText, hoverGuide: hoverGuide)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+                if collapsible, !isExpanded, let collapsedSummary {
+                    VoiceFXMeterBadge(text: collapsedSummary)
+                }
             }
             .contentShape(Rectangle())
             .onHover { inside in
@@ -133,7 +159,9 @@ struct VoiceFXCard<Content: View>: View {
                 if inside { hoverGuide?.show(title: title, detail: helpText) } else { hoverGuide?.reset() }
             }
 
-            content()
+            if isExpanded || !collapsible {
+                content()
+            }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .padding(10)

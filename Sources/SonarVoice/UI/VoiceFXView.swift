@@ -437,7 +437,9 @@ private struct VoiceFXPitchCard: View {
             title: "Pitch, Formant & Sub-Octave",
             iconName: "waveform.path.ecg",
             helpText: VoiceFXHelp.pitchCard,
-            hoverGuide: hoverGuide
+            hoverGuide: hoverGuide,
+            collapsible: true,
+            collapsedSummary: controller.pitchCardSummary
         ) {
             VoiceFXModuleSection(
                 controller: controller,
@@ -467,7 +469,9 @@ private struct VoiceFXDynamicsCard: View {
             title: "Cleanup & Vocal Dynamics",
             iconName: "gauge.with.dots.needle.67percent",
             helpText: VoiceFXHelp.dynamicsCard,
-            hoverGuide: hoverGuide
+            hoverGuide: hoverGuide,
+            collapsible: true,
+            collapsedSummary: controller.dynamicsCardSummary
         ) {
             VStack(alignment: .leading, spacing: 7) {
                 VoiceFXModuleSection(
@@ -521,7 +525,9 @@ private struct VoiceFXTextureCard: View {
             title: "Texture & Character FX",
             iconName: "bolt.horizontal.circle",
             helpText: VoiceFXHelp.textureCard,
-            hoverGuide: hoverGuide
+            hoverGuide: hoverGuide,
+            collapsible: true,
+            collapsedSummary: controller.textureCardSummary
         ) {
             VStack(alignment: .leading, spacing: 7) {
                 VoiceFXModuleSection(
@@ -590,7 +596,9 @@ private struct VoiceFXSpaceCard: View {
             title: "Space & Environment FX",
             iconName: "building.columns",
             helpText: VoiceFXHelp.spaceCard,
-            hoverGuide: hoverGuide
+            hoverGuide: hoverGuide,
+            collapsible: true,
+            collapsedSummary: controller.spaceCardSummary
         ) {
             VStack(alignment: .leading, spacing: 7) {
                 VoiceFXModuleSection(

@@ -328,6 +328,40 @@ public final class VoiceFXController {
         }
     }
 
+    // MARK: - Collapsed Card Summaries
+
+    public var pitchCardSummary: String {
+        guard settings.pitchEnabled else { return "Off" }
+        let sign = settings.pitchSemitones > 0.05 ? "+" : ""
+        let pitchStr = String(format: "%@%.1f st", sign, settings.pitchSemitones)
+        if settings.subOctaveMix > 0.05 {
+            return "\(pitchStr) · Sub \(Int((settings.subOctaveMix * 100).rounded()))%"
+        }
+        return pitchStr
+    }
+
+    public var dynamicsCardSummary: String {
+        let count = [settings.gateEnabled, settings.compressorEnabled, settings.deEsserEnabled].filter { $0 }.count
+        return count == 0 ? "Off" : "\(count) active"
+    }
+
+    public var textureCardSummary: String {
+        let count = [
+            settings.driveEnabled, settings.robotizeEnabled, settings.ringModEnabled,
+            settings.crusherEnabled, settings.chorusEnabled
+        ].filter { $0 }.count
+        return count == 0 ? "Off" : "\(count) active"
+    }
+
+    public var spaceCardSummary: String {
+        switch (settings.reverbEnabled, settings.delayEnabled) {
+        case (true, true):  "\(settings.reverbStyle.displayName) + Echo"
+        case (true, false): settings.reverbStyle.displayName
+        case (false, true): "Echo \(Int(settings.delayTimeMs.rounded())) ms"
+        case (false, false): "Off"
+        }
+    }
+
     // MARK: - Helpers
 
     private static func clampMacros(_ value: VoiceFXMacros) -> VoiceFXMacros {

@@ -11,7 +11,7 @@ struct ContentView: View {
         @Bindable var model = appModel
 
         VStack(spacing: 0) {
-            WorkspaceTabHeader()
+            SignalChainStrip()
                 .padding(.horizontal)
                 .padding(.top, 8)
                 .padding(.bottom, 6)
@@ -44,7 +44,10 @@ struct ContentView: View {
                 } label: {
                     Label("Bands", systemImage: "sidebar.trailing")
                 }
-                .help(showBandsPanel ? "Hide the bands panel" : "Show the bands panel")
+                .disabled(appModel.selectedTab != .parametricEQ)
+                .help(appModel.selectedTab == .parametricEQ
+                      ? (showBandsPanel ? "Hide the bands panel" : "Show the bands panel")
+                      : "Bands panel is available on the Parametric EQ tab")
                 .accessibilityLabel(showBandsPanel ? "Hide bands panel" : "Show bands panel")
             }
         }
@@ -249,42 +252,6 @@ private struct VoiceFXTabView: View {
                 onStartEngine: { appModel.startEngine() },
                 shortcutLegend: appModel.voiceFXShortcutLegend
             )
-        }
-    }
-}
-
-struct WorkspaceTabHeader: View {
-    @Environment(AppModel.self) private var appModel
-
-    var body: some View {
-        @Bindable var model = appModel
-        HStack(spacing: 10) {
-            Picker("Workspace Module", selection: $model.selectedTab) {
-                ForEach(MainWorkspaceTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 240)
-
-            if appModel.voiceFX.settings.isEnabled {
-                Button {
-                    appModel.selectedTab = .voiceFX
-                } label: {
-                    Label(
-                        "Voice FX: \(appModel.voiceFX.activePreset?.name ?? "Custom")",
-                        systemImage: appModel.voiceFX.activePreset?.iconName ?? "sparkles"
-                    )
-                    .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .tint(.accentColor)
-                .controlSize(.small)
-                .help("Voice FX is active in the signal chain before Parametric EQ. Click to open Voice FX.")
-            }
-
-            Spacer()
         }
     }
 }

@@ -47,6 +47,7 @@
 		76FD7CBA173A9ED4C7860CA3 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEBD694FDB2242CBF12232D1 /* ContentView.swift */; };
 		7904F219417D2FBD23B5F109 /* VirtualMicSinkConnector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BD13823F37F14306FB8CC0B /* VirtualMicSinkConnector.swift */; };
 		7C468DFA79D9C3687BCA2F27 /* VoiceFXView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C3F3B97A916A002E344905F /* VoiceFXView.swift */; };
+		81D7A0E7E33E2A5A4631D7E2 /* SignalChainStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 727FF6645B18C77899E9C334 /* SignalChainStrip.swift */; };
 		82D01CAC47661ED28BC44E6C /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D46FDA69D16F1CB098BD6F88 /* WelcomeView.swift */; };
 		83C4414C6075EC869EDA549C /* DriverInstallStatusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DCA414704595089EE750741 /* DriverInstallStatusTests.swift */; };
 		870FDA3739D427190F041C28 /* VoiceFXController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7208697321691E4D1CACD81C /* VoiceFXController.swift */; };
@@ -133,6 +134,7 @@
 		6AFB573149FE7A29B6629883 /* BiquadFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiquadFilter.swift; sourceTree = "<group>"; };
 		6C783593852C88535DC363A5 /* MeterLadder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeterLadder.swift; sourceTree = "<group>"; };
 		7208697321691E4D1CACD81C /* VoiceFXController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceFXController.swift; sourceTree = "<group>"; };
+		727FF6645B18C77899E9C334 /* SignalChainStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignalChainStrip.swift; sourceTree = "<group>"; };
 		7614883297F31C53F77B8E73 /* GainMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GainMath.swift; sourceTree = "<group>"; };
 		7A5A00398A80B0BFD3BADF3D /* SonarVoiceTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SonarVoiceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A7BB31A9B36652E7E697164 /* BiquadCoefficientsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiquadCoefficientsTests.swift; sourceTree = "<group>"; };
@@ -363,6 +365,7 @@
 				9F5E01BE77F98E0C266641A5 /* MenuBarContent.swift */,
 				8B6E331584142A254C5B928B /* ProfileLibraryView.swift */,
 				471FEBE5A4AF5AFEABD23C42 /* ShortcutsHelpView.swift */,
+				727FF6645B18C77899E9C334 /* SignalChainStrip.swift */,
 				A5CA9F8C1A92F8DFE014C125 /* SpectrumView.swift */,
 				B792BE2021BF11C6CF99E82A /* TroubleshootingView.swift */,
 				DB9FF2F52B9F1CDC85648DE0 /* VoiceFXControls.swift */,
@@ -577,6 +580,7 @@
 				422A9EE13C277D41FDD759C0 /* SafetyLimiter.swift in Sources */,
 				212C734CC043D7E1B5DB8D3D /* SampleRing.swift in Sources */,
 				C1ED6AB078A1FA089E859E22 /* ShortcutsHelpView.swift in Sources */,
+				81D7A0E7E33E2A5A4631D7E2 /* SignalChainStrip.swift in Sources */,
 				07BAEC2E1BF1DB12D2F11905 /* SonarVoiceApp.swift in Sources */,
 				A79085279AAD8E548B75406C /* SpectrumAnalyzer.swift in Sources */,
 				D3C467A772F462D297906B86 /* SpectrumFeed.swift in Sources */,
