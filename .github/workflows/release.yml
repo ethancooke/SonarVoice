@@ -92,7 +92,7 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           NOTES_SRC="Documentation/RELEASE_NOTES_${TAG}.md"
           NOTES_OUT="build/release/release-notes.md"
-          VERSION=$(defaults read build/release/SonarVoice.app/Contents/Info.plist CFBundleShortVersionString)
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" build/release/SonarVoice.app/Contents/Info.plist)
           PKG_NAME="SonarVoice-${VERSION}.pkg"
           DMG_NAME="SonarVoice-${VERSION}.dmg"
           ZIP_NAME="SonarVoice-${VERSION}.zip"
