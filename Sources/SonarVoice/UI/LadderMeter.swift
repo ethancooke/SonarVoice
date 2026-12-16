@@ -18,6 +18,112 @@ struct IsolatedTimelineHost<Content: View>: NSViewRepresentable {
     }
 }
 
+/// Lightweight AppKit capsule pill for live numeric telemetry (Pitch / GR dB).
+/// Polls a non-`@Observable` closure on a low-rate timer only while active and
+/// attached to a window, updating `NSTextField.stringValue` directly without
+/// touching SwiftUI's `AttributeGraph` or triggering `NSWindow.layoutIfNeeded()`.
+struct LiveMonospacedPill: NSViewRepresentable {
+    let isActive: Bool
+    let readText: () -> String
+
+    func makeNSView(context: Context) -> LiveMonospacedPillView {
+        LiveMonospacedPillView(isActive: isActive, readText: readText)
+    }
+
+    func updateNSView(_ nsView: LiveMonospacedPillView, context: Context) {
+        nsView.configure(isActive: isActive, readText: readText)
+    }
+}
+
+final class LiveMonospacedPillView: NSView {
+    private let label = NSTextField(labelWithString: "")
+    private var isActive: Bool
+    private var readText: () -> String
+    private var timer: Timer?
+    private var lastText: String = ""
+
+    init(isActive: Bool, readText: @escaping () -> String) {
+        self.isActive = isActive
+        self.readText = readText
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        label.font = NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize - 1, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        label.alignment = .center
+        label.lineBreakMode = .byClipping
+        label.maximumNumberOfLines = 1
+        label.drawsBackground = false
+        label.isBordered = false
+        label.isEditable = false
+        label.isSelectable = false
+        addSubview(label)
+        updateBackgroundColor()
+        refreshNow()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    deinit {
+        timer?.invalidate()
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = bounds.height / 2
+        let textHeight = label.intrinsicContentSize.height
+        let yOffset = floor((bounds.height - textHeight) / 2)
+        label.frame = CGRect(x: 4, y: yOffset, width: max(0, bounds.width - 8), height: textHeight)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBackgroundColor()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncTimer()
+    }
+
+    func configure(isActive: Bool, readText: @escaping () -> String) {
+        self.isActive = isActive
+        self.readText = readText
+        refreshNow()
+        syncTimer()
+    }
+
+    private func updateBackgroundColor() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
+        }
+    }
+
+    private func syncTimer() {
+        let shouldRun = isActive && window != nil
+        if shouldRun && timer == nil {
+            let next = Timer(timeInterval: 0.125, repeats: true) { [weak self] _ in
+                self?.refreshNow()
+            }
+            next.tolerance = 0.03
+            RunLoop.main.add(next, forMode: .default)
+            timer = next
+        } else if !shouldRun, let existing = timer {
+            existing.invalidate()
+            timer = nil
+            refreshNow()
+        }
+    }
+
+    private func refreshNow() {
+        let next = readText()
+        guard next != lastText else { return }
+        lastText = next
+        label.stringValue = next
+    }
+}
+
 /// Audio-interface-style segmented LED ladder (green → amber → red).
 /// Unlit segments stay faintly visible as ghost LEDs. The top red LED is the
 /// sticky clip latch.

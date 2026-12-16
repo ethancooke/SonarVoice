@@ -445,18 +445,19 @@ struct GainStagingPanel: View {
                         .font(.callout)
                         .gridColumnAlignment(.trailing)
                     Slider(
-                        value: $preamp,
+                        value: Binding(
+                            get: { preamp },
+                            set: { preamp = ($0 * 10).rounded() / 10 }
+                        ),
                         in: -12...12,
-                        step: 0.1,
+                        label: { Text("Preamp") },
                         onEditingChanged: { editing in
                             isDraggingPreamp = editing
                             if !editing {
                                 appModel.setPreamp(preamp, persist: true)
                             }
                         }
-                    ) {
-                        Text("Preamp")
-                    }
+                    )
                     .labelsHidden()
                     .frame(minWidth: 50, maxWidth: .infinity)
                     .accessibilityLabel("Preamp")
@@ -473,18 +474,19 @@ struct GainStagingPanel: View {
                         .font(.callout)
                         .gridColumnAlignment(.trailing)
                     Slider(
-                        value: $outputGain,
+                        value: Binding(
+                            get: { outputGain },
+                            set: { outputGain = ($0 * 10).rounded() / 10 }
+                        ),
                         in: -12...12,
-                        step: 0.1,
+                        label: { Text("Output Gain") },
                         onEditingChanged: { editing in
                             isDraggingOutput = editing
                             if !editing {
                                 appModel.setOutputGain(outputGain)
                             }
                         }
-                    ) {
-                        Text("Output Gain")
-                    }
+                    )
                     .labelsHidden()
                     .frame(minWidth: 50, maxWidth: .infinity)
                     .accessibilityLabel("Output gain")

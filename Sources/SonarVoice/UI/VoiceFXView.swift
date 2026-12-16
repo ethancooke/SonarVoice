@@ -413,17 +413,14 @@ private struct VoiceFXPitchBadge: View {
     let controller: VoiceFXController
 
     var body: some View {
-        IsolatedTimelineHost(content: VoiceFXPitchBadgeContent(controller: controller))
-            .frame(width: 96, height: 18)
-    }
-}
-
-private struct VoiceFXPitchBadgeContent: View {
-    let controller: VoiceFXController
-
-    var body: some View {
-        let hz = controller.meters.detectedPitchHz
-        VoiceFXMeterBadge(text: "Pitch: " + (hz > 0 ? "\(Int(hz.rounded())) Hz" : "—"))
+        LiveMonospacedPill(
+            isActive: controller.settings.isEnabled,
+            readText: {
+                let hz = controller.meters.detectedPitchHz
+                return "Pitch: " + (hz > 0 ? "\(Int(hz.rounded())) Hz" : "—")
+            }
+        )
+        .frame(width: 96, height: 18)
     }
 }
 

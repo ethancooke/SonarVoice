@@ -263,18 +263,14 @@ struct VoiceFXGRBadge: View {
     let keyPath: KeyPath<VoiceFXMeterSnapshot, Float>
 
     var body: some View {
-        IsolatedTimelineHost(content: VoiceFXGRBadgeContent(controller: controller, keyPath: keyPath))
-            .frame(width: 84, height: 18)
-    }
-}
-
-private struct VoiceFXGRBadgeContent: View {
-    let controller: VoiceFXController
-    let keyPath: KeyPath<VoiceFXMeterSnapshot, Float>
-
-    var body: some View {
-        let grDB = max(0.0, Double(controller.meters[keyPath: keyPath]))
-        VoiceFXMeterBadge(text: String(format: "GR -%.1f dB", grDB))
+        LiveMonospacedPill(
+            isActive: controller.settings.isEnabled,
+            readText: {
+                let grDB = max(0.0, Double(controller.meters[keyPath: keyPath]))
+                return String(format: "GR -%.1f dB", grDB)
+            }
+        )
+        .frame(width: 84, height: 18)
     }
 }
 

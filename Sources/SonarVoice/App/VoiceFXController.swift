@@ -34,7 +34,7 @@ public final class VoiceFXController {
         return current != authored || macros != .neutral
     }
 
-    public var meters: VoiceFXMeterSnapshot = .zero
+    @ObservationIgnored public var meters: VoiceFXMeterSnapshot = .zero
     public var previewStatus: VoicePreviewStatus = .idle
     public private(set) var isLiveMonitorEnabled: Bool = false
     public var showingSpeakerWarning: Bool = false
