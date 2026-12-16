@@ -15,6 +15,33 @@ public enum VoiceReverbStyle: String, Codable, CaseIterable, Hashable, Sendable 
         case .smallRoom:   "Tight Booth"
         }
     }
+
+    public var defaultDecay: Double {
+        switch self {
+        case .cavern:      0.82
+        case .cathedral:   0.78
+        case .metalHelmet: 0.45
+        case .smallRoom:   0.25
+        }
+    }
+
+    public var defaultDamping: Double {
+        switch self {
+        case .cavern:      0.72
+        case .cathedral:   0.35
+        case .metalHelmet: 0.15
+        case .smallRoom:   0.55
+        }
+    }
+
+    public var defaultMix: Double {
+        switch self {
+        case .cavern:      0.28
+        case .cathedral:   0.32
+        case .metalHelmet: 0.30
+        case .smallRoom:   0.14
+        }
+    }
 }
 
 /// Complete serializable state for the Voice FX rack (#1–#12).
@@ -281,17 +308,23 @@ public struct VoiceFXMacros: Codable, Equatable, Hashable, Sendable {
         }
 
         out.driveAmount = base.driveAmount * gritScale
+        out.robotMix = base.robotMix * gritScale
         out.ringModMix = base.ringModMix * gritScale
         out.crusherMix = base.crusherMix * gritScale
         out.chorusMix = base.chorusMix * gritScale
-        if grit > 0.5, !base.driveEnabled {
+        let hasTextureModule = base.driveEnabled
+            || base.robotizeEnabled
+            || base.ringModEnabled
+            || base.crusherEnabled
+            || base.chorusEnabled
+        if grit > 0.5, !hasTextureModule {
             out.driveEnabled = true
             out.driveAmount = (grit - 0.5) * 0.9
         }
 
         out.reverbMix = base.reverbMix * spaceScale
         out.delayMix = base.delayMix * spaceScale
-        if space > 0.5, !base.reverbEnabled {
+        if space > 0.5, !base.reverbEnabled, !base.delayEnabled {
             out.reverbEnabled = true
             out.reverbMix = (space - 0.5) * 0.5
         }
@@ -496,7 +529,7 @@ public struct VoiceFXPreset: Codable, Identifiable, Equatable, Hashable, Sendabl
                 chorusDepthMs: 4.5,
                 chorusMix: 0.28,
                 compressorEnabled: true,
-                compressorMakeupDB: 3.0,
+                compressorMakeupDB: 6.5,
                 deEsserEnabled: true,
                 reverbEnabled: true,
                 reverbStyle: .metalHelmet,
@@ -549,7 +582,7 @@ public struct VoiceFXPreset: Codable, Identifiable, Equatable, Hashable, Sendabl
                 compressorEnabled: true,
                 compressorThresholdDB: -22,
                 compressorRatio: 5.5,
-                compressorMakeupDB: 4.5,
+                compressorMakeupDB: 6.5,
                 reverbEnabled: true,
                 reverbStyle: .smallRoom,
                 reverbDecay: 0.20,
@@ -600,6 +633,7 @@ public struct VoiceFXPreset: Codable, Identifiable, Equatable, Hashable, Sendabl
                 chorusDepthMs: 8.5,
                 chorusMix: 0.50,
                 compressorEnabled: true,
+                compressorMakeupDB: 6.0,
                 reverbEnabled: true,
                 reverbStyle: .cathedral,
                 reverbDecay: 0.82,

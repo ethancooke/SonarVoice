@@ -23,6 +23,17 @@ public final class VoiceFXController {
         return allPresets.first { $0.id == activePresetID }
     }
 
+    /// True when the current sliders or macros differ from the active preset's saved settings
+    /// (ignoring master Voice FX bypass power).
+    public var isModifiedFromActivePreset: Bool {
+        guard let preset = activePreset else { return false }
+        var current = settings
+        var authored = preset.settings.clamped()
+        current.isEnabled = false
+        authored.isEnabled = false
+        return current != authored || macros != .neutral
+    }
+
     public var meters: VoiceFXMeterSnapshot = .zero
     public var previewStatus: VoicePreviewStatus = .idle
     public private(set) var isLiveMonitorEnabled: Bool = false
@@ -178,6 +189,43 @@ public final class VoiceFXController {
         if persist {
             onPersist?()
         }
+    }
+
+    /// Switches the reverb room style and snaps Decay, Damping, and Mix sliders
+    /// to that room's acoustic defaults so the sliders visibly match the chosen room.
+    public func selectReverbStyle(_ style: VoiceReverbStyle) {
+        mutateSettings { next in
+            next.reverbStyle = style
+            next.reverbDecay = style.defaultDecay
+            next.reverbDamping = style.defaultDamping
+            next.reverbMix = style.defaultMix
+        }
+    }
+
+    /// Reverts all sliders and macros back to the active preset's saved settings,
+    /// preserving the current master Voice FX power toggle.
+    public func resetActivePreset() {
+        guard let preset = activePreset else { return }
+        var next = preset.settings.clamped()
+        next.isEnabled = settings.isEnabled
+        macros = .neutral
+        baseSettings = next
+        settings = next
+        onApplySettings?(settings)
+        onPersist?()
+    }
+
+    /// Resets every Voice FX module and macro back to flat neutral defaults while
+    /// preserving the master Voice FX power toggle.
+    public func resetToNeutral() {
+        var next = VoiceFXSettings.neutral
+        next.isEnabled = settings.isEnabled
+        macros = .neutral
+        baseSettings = next
+        settings = next
+        activePresetID = nil
+        onApplySettings?(settings)
+        onPersist?()
     }
 
     public func commitEdits() {

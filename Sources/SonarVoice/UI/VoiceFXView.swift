@@ -138,6 +138,7 @@ private struct VoiceFXHeaderCard: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .help("Save your current Voice FX rack settings as a reusable custom character preset.")
+                    resetMenu
                     if let active = controller.activePreset, !active.isBuiltIn {
                         Button("Delete", role: .destructive) { controller.deleteCustomPreset(id: active.id) }
                             .buttonStyle(.bordered)
@@ -195,12 +196,20 @@ private struct VoiceFXHeaderCard: View {
             }
             Divider()
             Button("Save Current as Preset…") { showingSavePresetSheet = true }
+            if let active = controller.activePreset {
+                Button("Revert to “\(active.name)”") { controller.resetActivePreset() }
+                    .disabled(!controller.isModifiedFromActivePreset)
+            }
+            Button("Reset All FX to Neutral") { controller.resetToNeutral() }
             if let active = controller.activePreset, !active.isBuiltIn {
+                Divider()
                 Button("Delete Custom Preset", role: .destructive) { controller.deleteCustomPreset(id: active.id) }
             }
         } label: {
+            let baseName = controller.activePreset?.name ?? "Custom / Unsaved"
+            let displayName = controller.isModifiedFromActivePreset ? "\(baseName) •" : baseName
             Label(
-                controller.activePreset?.name ?? "Custom / Unsaved",
+                displayName,
                 systemImage: controller.activePreset?.iconName ?? "slider.horizontal.3"
             )
             .frame(minWidth: 165, alignment: .leading)
@@ -208,6 +217,26 @@ private struct VoiceFXHeaderCard: View {
         .fixedSize()
         .help("Choose a built-in character preset or one of your saved custom presets.")
         .accessibilityLabel("Character preset picker")
+    }
+
+    private var resetMenu: some View {
+        Menu {
+            if let active = controller.activePreset {
+                Button("Revert to “\(active.name)”") {
+                    controller.resetActivePreset()
+                }
+                .disabled(!controller.isModifiedFromActivePreset)
+            }
+            Button("Reset All FX to Neutral") {
+                controller.resetToNeutral()
+            }
+        } label: {
+            Label("Reset", systemImage: "arrow.counterclockwise")
+        }
+        .controlSize(.small)
+        .fixedSize()
+        .help("Revert tweaks back to the active preset or reset every Voice FX module to neutral.")
+        .accessibilityLabel("Reset Voice FX")
     }
 
     private func presetMenuButton(_ preset: VoiceFXPreset) -> some View {
@@ -605,7 +634,7 @@ private struct VoiceFXSpaceCard: View {
     private var reverbStyleBinding: Binding<VoiceReverbStyle> {
         Binding(
             get: { controller.settings.reverbStyle },
-            set: { style in controller.mutateSettings { $0.reverbStyle = style } }
+            set: { style in controller.selectReverbStyle(style) }
         )
     }
 }
@@ -659,33 +688,5 @@ private struct VoiceFXHotkeysFooter: View {
         .onHover { inside in
             if inside { hoverGuide.show(title: "Global Hotkeys", detail: VoiceFXHelp.hotkeysFooter) } else { hoverGuide.reset() }
         }
-    }
-}
-
-// MARK: - Save Preset Sheet
-
-private struct SaveVoiceFXPresetSheet: View {
-    let controller: VoiceFXController
-    @Environment(\.dismiss) private var dismiss
-    @State private var name: String = ""
-    @State private var tagline: String = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Save Custom Voice FX Preset").font(.headline)
-            TextField("Preset Name (e.g. Raid Boss, Space Marine)", text: $name).textFieldStyle(.roundedBorder)
-            TextField("Optional tagline / description", text: $tagline).textFieldStyle(.roundedBorder)
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                Button("Save") {
-                    if controller.saveCustomPreset(name: name, tagline: tagline) != nil { dismiss() }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(18)
-        .frame(width: 380)
     }
 }

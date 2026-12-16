@@ -219,6 +219,49 @@ final class VoiceFXControllerTests: XCTestCase {
         XCTAssertEqual(controller.activePresetID, VoiceFXPreset.builtInPresets[1].id)
     }
 
+    func testSelectReverbStyleUpdatesSlidersToRoomDefaults() {
+        let controller = VoiceFXController()
+        controller.selectPreset(id: VoiceFXPresetID.caveGiant)
+
+        controller.selectReverbStyle(.smallRoom)
+        XCTAssertEqual(controller.settings.reverbStyle, .smallRoom)
+        XCTAssertEqual(controller.settings.reverbDecay, VoiceReverbStyle.smallRoom.defaultDecay, accuracy: 1e-6)
+        XCTAssertEqual(controller.settings.reverbDamping, VoiceReverbStyle.smallRoom.defaultDamping, accuracy: 1e-6)
+        XCTAssertEqual(controller.settings.reverbMix, VoiceReverbStyle.smallRoom.defaultMix, accuracy: 1e-6)
+
+        controller.selectReverbStyle(.cathedral)
+        XCTAssertEqual(controller.settings.reverbStyle, .cathedral)
+        XCTAssertEqual(controller.settings.reverbDecay, VoiceReverbStyle.cathedral.defaultDecay, accuracy: 1e-6)
+        XCTAssertEqual(controller.settings.reverbDamping, VoiceReverbStyle.cathedral.defaultDamping, accuracy: 1e-6)
+        XCTAssertEqual(controller.settings.reverbMix, VoiceReverbStyle.cathedral.defaultMix, accuracy: 1e-6)
+        XCTAssertNotEqual(controller.settings.reverbDecay, VoiceReverbStyle.smallRoom.defaultDecay)
+        XCTAssertNotEqual(controller.settings.reverbDamping, VoiceReverbStyle.smallRoom.defaultDamping)
+        XCTAssertNotEqual(controller.settings.reverbMix, VoiceReverbStyle.smallRoom.defaultMix)
+    }
+
+    func testResetActivePresetAndResetToNeutral() {
+        let controller = VoiceFXController()
+        controller.selectPreset(id: VoiceFXPresetID.caveGiant)
+        XCTAssertFalse(controller.isModifiedFromActivePreset)
+
+        let authored = controller.settings
+        controller.mutateSettings { $0.pitchSemitones = -2.0; $0.reverbMix = 0.7 }
+        XCTAssertTrue(controller.isModifiedFromActivePreset)
+
+        controller.resetActivePreset()
+        XCTAssertFalse(controller.isModifiedFromActivePreset)
+        XCTAssertEqual(controller.settings, authored)
+        XCTAssertEqual(controller.activePresetID, VoiceFXPresetID.caveGiant)
+
+        controller.resetToNeutral()
+        XCTAssertNil(controller.activePresetID)
+        XCTAssertFalse(controller.isModifiedFromActivePreset)
+        XCTAssertTrue(controller.settings.isEnabled)
+        XCTAssertFalse(controller.settings.pitchEnabled)
+        XCTAssertFalse(controller.settings.reverbEnabled)
+        XCTAssertEqual(controller.macros, .neutral)
+    }
+
     func testTabSwitchBetweenParametricEQAndVoiceFXIsFast() {
         let model = AppModel(
             audioEngine: TabBenchMockEngine(),

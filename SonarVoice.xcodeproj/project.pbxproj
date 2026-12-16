@@ -77,6 +77,7 @@
 		D3C467A772F462D297906B86 /* SpectrumFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BDC8EC7E8726A4B44C7560F /* SpectrumFeed.swift */; };
 		D9AD14C14E2458A0D93840E8 /* VoiceSpaceProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 055614A77FA6C91E60832D19 /* VoiceSpaceProcessor.swift */; };
 		DC4BED8A52EBF7ABD4C3A100 /* EngineToolbarControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82F3EFFB61E7DBECD53D283A /* EngineToolbarControls.swift */; };
+		DE2A35EE91BC01DD8BB4F828 /* VoiceFXDialVerificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C56C8188014333900530B5C /* VoiceFXDialVerificationTests.swift */; };
 		DFEA8E3EA4F0241A7F03FC57 /* VoiceFXStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D24047E643FE3FBB26D61EE5 /* VoiceFXStore.swift */; };
 		E6F499A7460E4E55C57614E7 /* SonarVoiceShared in Frameworks */ = {isa = PBXBuildFile; productRef = D6DC19EC5FD8C11E6F34CEB0 /* SonarVoiceShared */; };
 		E72E143DD52AFCCCA5384C6B /* AppModelABTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 268AFE4618931B8CD8F03DCF /* AppModelABTests.swift */; };
@@ -117,6 +118,7 @@
 		33A4D372DC5DCA5C3B98CDB7 /* AudioEngineProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEngineProtocol.swift; sourceTree = "<group>"; };
 		34BA722E7E288A2A38BE598F /* Shared */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Shared; path = Shared; sourceTree = SOURCE_ROOT; };
 		35C77B53AF26A31CADC77949 /* SonarVoiceApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SonarVoiceApp.swift; sourceTree = "<group>"; };
+		3C56C8188014333900530B5C /* VoiceFXDialVerificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceFXDialVerificationTests.swift; sourceTree = "<group>"; };
 		4101EC5F697363320A4820FB /* SampleRing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleRing.swift; sourceTree = "<group>"; };
 		42DC04FD189475F4EE6509CA /* VoiceTextureAndSpaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceTextureAndSpaceTests.swift; sourceTree = "<group>"; };
 		42F54D1664190B792C9B35DD /* AudioDeviceUtils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioDeviceUtils.swift; sourceTree = "<group>"; };
@@ -225,6 +227,7 @@
 				58885FBA055DC87FA9760847 /* SpectrumTests.swift */,
 				F2540FD29528CCE105A33834 /* VirtualMicSinkTests.swift */,
 				9356DDDEEF8EF54BDF8FCAF5 /* VoiceFXControllerTests.swift */,
+				3C56C8188014333900530B5C /* VoiceFXDialVerificationTests.swift */,
 				336BFD0C6204EBF796606CCA /* VoicePitchAndDynamicsTests.swift */,
 				D0936FAD2A12EFDB5876E088 /* VoicePreviewAndStoreTests.swift */,
 				42DC04FD189475F4EE6509CA /* VoiceTextureAndSpaceTests.swift */,
@@ -531,6 +534,7 @@
 				2B070BFD8FA5F41B20BFE6FE /* SpectrumTests.swift in Sources */,
 				483C30BC02B980DC9FF5CC5C /* VirtualMicSinkTests.swift in Sources */,
 				8AF7DB055347C26529CC0541 /* VoiceFXControllerTests.swift in Sources */,
+				DE2A35EE91BC01DD8BB4F828 /* VoiceFXDialVerificationTests.swift in Sources */,
 				21FE72ABA7E9C97E580669E3 /* VoicePitchAndDynamicsTests.swift in Sources */,
 				B8250F2D5426FE582D53424A /* VoicePreviewAndStoreTests.swift in Sources */,
 				8B76E5831C5D060A1DAAC5EC /* VoiceTextureAndSpaceTests.swift in Sources */,

@@ -88,7 +88,8 @@ public struct VoiceTextureParameters: Equatable, Sendable {
         let driveGain = 1.0 + driveAmount * 7.5
         let driveBias = 0.24 * driveAmount
         let biasOffset = tanh(driveBias)
-        let driveMakeup = 1.0 / ((1.0 + biasOffset) * (1.0 + 0.12 * driveAmount))
+        // Auto-level compensation keeps Drive 0% -> 100% rich in harmonics without a jarring +10 dB loudness spike.
+        let driveMakeup = 1.0 / ((1.0 + biasOffset) * pow(driveGain, 0.48))
 
         // Asymmetric tilt: boost modestly (+3.5 dB max) and cut more deeply (-9...-10.5 dB)
         // so dark growl (-1) and bright walkie-talkie (+1) are distinct without exploding peak gain.

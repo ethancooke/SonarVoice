@@ -615,3 +615,31 @@ extension VoiceFXSliderSpec {
     static let delayFeedback = VoiceFXSliderSpec("Feedback", 0.0...0.75, VoiceFXFormat.percent, help: VoiceFXHelp.delayFeedback)
     static let delayMix = VoiceFXSliderSpec("Mix", 0.0...0.65, VoiceFXFormat.percent, help: VoiceFXHelp.delayMix)
 }
+
+// MARK: - Save Preset Sheet
+
+struct SaveVoiceFXPresetSheet: View {
+    let controller: VoiceFXController
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String = ""
+    @State private var tagline: String = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Save Custom Voice FX Preset").font(.headline)
+            TextField("Preset Name (e.g. Raid Boss, Space Marine)", text: $name).textFieldStyle(.roundedBorder)
+            TextField("Optional tagline / description", text: $tagline).textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                Button("Save") {
+                    if controller.saveCustomPreset(name: name, tagline: tagline) != nil { dismiss() }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(18)
+        .frame(width: 380)
+    }
+}

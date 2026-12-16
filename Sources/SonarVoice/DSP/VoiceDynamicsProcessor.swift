@@ -55,9 +55,10 @@ public struct VoiceDynamicsParameters: Equatable, Sendable {
         let compRatio = Float(c.compressorRatio)
         let compSlope = 1.0 - (1.0 / max(compRatio, 1.0))
 
-        // Constant 0 dB peak-gain RBJ bandpass (Q = 2.2): exact unity gain and 0° phase
-        // at deEsserFrequencyHz, so `x - k * bp(x)` forms a passive zero-overshoot dynamic bell cut.
-        let bandpass = constantPeakBandpass(frequency: c.deEsserFrequencyHz, q: 2.2, sampleRate: safeRate)
+        // Constant 0 dB peak-gain RBJ bandpass (Q = 1.4): covers the full natural /s/ and /sh/
+        // sibilance band with exact unity gain & 0° phase at deEsserFrequencyHz so `x - k * bp(x)`
+        // forms a passive zero-overshoot dynamic bell cut without touching lower vowels.
+        let bandpass = constantPeakBandpass(frequency: c.deEsserFrequencyHz, q: 1.4, sampleRate: safeRate)
         let cutShelf = BiquadCoefficients.highShelf(
             frequency: c.deEsserFrequencyHz,
             gainDB: -c.deEsserMaxReductionDB,
@@ -333,7 +334,7 @@ public final class VoiceDynamicsProcessor {
             let scDB: Float = 20.0 * log10f(max(env, 1e-7))
             let targetReductionDB: Float
             if scDB > p.deEsserThresholdDB {
-                targetReductionDB = min((scDB - p.deEsserThresholdDB) * 0.85, p.deEsserMaxReductionDB)
+                targetReductionDB = min(scDB - p.deEsserThresholdDB, p.deEsserMaxReductionDB)
             } else {
                 targetReductionDB = 0.0
             }
