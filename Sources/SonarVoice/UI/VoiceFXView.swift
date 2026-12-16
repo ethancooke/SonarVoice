@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Full Voice FX tab UI (#1–#14): character preset switcher, self-check loopback bar,
-/// 4-slider macro deck, 2-column modular DSP rack, and global hotkeys footer.
+/// 4-slider macro deck, balanced 2-column masonry DSP rack, and global hotkeys footer.
 public struct VoiceFXView: View {
     private let controller: VoiceFXController
     private let isEngineRunning: Bool
@@ -9,11 +9,6 @@ public struct VoiceFXView: View {
     private let shortcutLegend: [(keys: String, label: String)]
 
     @State private var showingSavePresetSheet = false
-
-    private let rackColumns = [
-        GridItem(.flexible(minimum: 330), spacing: 12, alignment: .top),
-        GridItem(.flexible(minimum: 330), spacing: 12, alignment: .top),
-    ]
 
     public init(
         controller: VoiceFXController,
@@ -29,20 +24,31 @@ public struct VoiceFXView: View {
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 if !isEngineRunning { engineStoppedBanner }
                 VoiceFXHeaderCard(controller: controller, showingSavePresetSheet: $showingSavePresetSheet)
                 VoiceFXPreviewBar(controller: controller)
                 VoiceFXMacroDeck(controller: controller)
-                LazyVGrid(columns: rackColumns, alignment: .leading, spacing: 12) {
-                    VoiceFXPitchCard(controller: controller)
-                    VoiceFXDynamicsCard(controller: controller)
-                    VoiceFXTextureCard(controller: controller)
-                    VoiceFXSpaceCard(controller: controller)
+
+                // Independent 2-column masonry stack prevents row-height gaps
+                // underneath shorter cards (e.g. Pitch/Formant above Texture).
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(spacing: 10) {
+                        VoiceFXPitchCard(controller: controller)
+                        VoiceFXTextureCard(controller: controller)
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    VStack(spacing: 10) {
+                        VoiceFXDynamicsCard(controller: controller)
+                        VoiceFXSpaceCard(controller: controller)
+                    }
+                    .frame(maxWidth: .infinity)
                 }
+
                 VoiceFXHotkeysFooter(controller: controller, shortcutLegend: shortcutLegend)
             }
-            .padding(14)
+            .padding(12)
         }
         .sheet(isPresented: $showingSavePresetSheet) {
             SaveVoiceFXPresetSheet(controller: controller)
@@ -98,16 +104,20 @@ private struct VoiceFXHeaderCard: View {
     @Binding var showingSavePresetSheet: Bool
 
     var body: some View {
-        VoiceFXCard(title: "Character Voice Rack", iconName: "sparkles.tv") {
-            VStack(alignment: .leading, spacing: 10) {
+        VoiceFXCard(title: "Character Voice Rack", iconName: "sparkles.tv", helpText: VoiceFXHelp.headerCard) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
-                    Toggle("Voice FX", isOn: enabledBinding).toggleStyle(.switch).font(.headline)
+                    Toggle("Voice FX", isOn: enabledBinding)
+                        .toggleStyle(.switch)
+                        .font(.headline)
+                        .help("Master bypass for Voice FX. When Off, your mic runs through pure zero-latency Parametric EQ.")
                     statusBadge
                     Divider().frame(height: 18)
                     presetMenu
                     Button("Save Preset…") { showingSavePresetSheet = true }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .help("Save your current Voice FX rack settings as a reusable custom character preset.")
                     if let active = controller.activePreset, !active.isBuiltIn {
                         Button("Delete", role: .destructive) { controller.deleteCustomPreset(id: active.id) }
                             .buttonStyle(.bordered)
@@ -117,7 +127,7 @@ private struct VoiceFXHeaderCard: View {
                     Spacer(minLength: 0)
                 }
 
-                Text(controller.activePreset?.tagline ?? "Manual rack configuration — save as a custom preset to recall anytime.")
+                Text(controller.activePreset?.tagline ?? "Manual rack configuration — hover any header or slider for tips.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -176,6 +186,7 @@ private struct VoiceFXHeaderCard: View {
             .frame(minWidth: 165, alignment: .leading)
         }
         .fixedSize()
+        .help("Choose a built-in character preset or one of your saved custom presets.")
         .accessibilityLabel("Character preset picker")
     }
 
@@ -209,17 +220,22 @@ private struct VoiceFXPreviewBar: View {
     let controller: VoiceFXController
 
     var body: some View {
-        VoiceFXCard(title: "Self-Check Preview & Headphone Loopback", iconName: "headphones") {
+        VoiceFXCard(title: "Self-Check Preview & Headphone Loopback", iconName: "headphones", helpText: VoiceFXHelp.previewCard) {
             HStack(spacing: 12) {
-                Button(isRecording ? "Stop & Ready" : "Record 5s Voice Check") { controller.triggerVoiceCheck() }
+                Button(isRecording ? "Stop & Play" : "Record 5s Voice Check") { controller.triggerVoiceCheck() }
                     .buttonStyle(.borderedProminent)
                     .tint(isRecording ? .red : .accentColor)
                     .controlSize(.small)
+                    .help(
+                        "Captures up to 5 seconds of your processed voice into temporary RAM only "
+                        + "(never written to disk) and automatically plays it back."
+                    )
 
                 if canPlayOrStop {
                     Button(isPlaying ? "Stop" : "Play Back") { controller.togglePreviewPlayback() }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .help("Replay the in-memory voice check clip.")
                 }
 
                 previewStatusView
@@ -228,7 +244,7 @@ private struct VoiceFXPreviewBar: View {
                 Toggle("Hear Myself (Headphones)", isOn: liveMonitorBinding)
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .help("Low-latency processed headphone monitor. Protected against open-speaker feedback.")
+                    .help("Low-latency processed headphone monitor. Warns before enabling over open built-in speakers.")
             }
         }
     }
@@ -254,7 +270,7 @@ private struct VoiceFXPreviewBar: View {
     private var previewStatusView: some View {
         switch controller.previewStatus {
         case .idle:
-            Text("Record a short phrase to audition your Voice FX safely without live speakers.")
+            Text("In-memory only (never saved to disk) — record up to 5s to audition safely.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -267,7 +283,7 @@ private struct VoiceFXPreviewBar: View {
                     .foregroundStyle(.secondary)
             }
         case .ready(let duration):
-            Text(String(format: "Clip ready (%.1fs)", duration))
+            Text(String(format: "Clip in RAM (%.1fs)", duration))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         case .playing(let progress):
@@ -290,10 +306,10 @@ private struct VoiceFXMacroDeck: View {
     private let columns = [GridItem(.flexible(minimum: 260), spacing: 16), GridItem(.flexible(minimum: 260), spacing: 16)]
 
     var body: some View {
-        VoiceFXCard(title: "Quick Macro Deck", iconName: "dial.medium.fill") {
-            VStack(alignment: .leading, spacing: 8) {
+        VoiceFXCard(title: "Quick Macro Deck", iconName: "dial.medium.fill", helpText: VoiceFXHelp.macroCard) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Scale the active preset’s character smoothly (100% = authored baseline).")
+                    Text("Scale the active preset smoothly (100% = authored baseline). Hover any control for guidance.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -301,27 +317,22 @@ private struct VoiceFXMacroDeck: View {
                         .controlSize(.small)
                         .buttonStyle(.bordered)
                         .disabled(controller.macros == .neutral)
+                        .help("Return all four macro sliders to the preset’s authored 100% baseline.")
                 }
-                LazyVGrid(columns: columns, spacing: 6) {
-                    macroSlider("Depth & Octave", \.depth, format: VoiceFXFormat.macroScale)
-                    macroSlider("Growl & Grit", \.grit, format: VoiceFXFormat.macroScale)
-                    macroSlider("Cavern & Space", \.space, format: VoiceFXFormat.macroScale)
-                    macroSlider("FX Wet/Dry Mix", \.mix, format: VoiceFXFormat.percent)
+                LazyVGrid(columns: columns, spacing: 5) {
+                    macroSlider(\.depth, .macroDepth)
+                    macroSlider(\.grit, .macroGrit)
+                    macroSlider(\.space, .macroSpace)
+                    macroSlider(\.mix, .macroMix)
                 }
             }
         }
     }
 
-    private func macroSlider(
-        _ label: String,
-        _ keyPath: WritableKeyPath<VoiceFXMacros, Double>,
-        format: @escaping (Double) -> String
-    ) -> some View {
+    private func macroSlider(_ keyPath: WritableKeyPath<VoiceFXMacros, Double>, _ spec: VoiceFXSliderSpec) -> some View {
         VoiceFXSliderRow(
-            label: label,
             value: controller.macros[keyPath: keyPath],
-            range: 0.0...1.0,
-            format: format,
+            spec: spec,
             onChange: { newValue, persist in
                 var next = controller.macros
                 next[keyPath: keyPath] = newValue
@@ -339,14 +350,20 @@ private struct VoiceFXPitchCard: View {
     var body: some View {
         let hz = controller.meters.detectedPitchHz
         let pitchBadge = "Pitch: " + (hz > 0 ? "\(Int(hz.rounded())) Hz" : "—")
-        VoiceFXCard(title: "Pitch, Formant & Sub-Octave", iconName: "waveform.path.ecg") {
-            VoiceFXModuleSection(controller: controller, title: "Enable Pitch & Layering", keyPath: \.pitchEnabled, badgeText: pitchBadge) {
-                VoiceFXSettingSlider(controller, "Pitch", \.pitchSemitones, -12.0...12.0, VoiceFXFormat.semitones)
-                VoiceFXSettingSlider(controller, "Throat Formant", \.formantShiftSemitones, -12.0...12.0, VoiceFXFormat.semitones)
-                VoiceFXSettingSlider(controller, "Sub-Octave -12 st", \.subOctaveMix, 0.0...1.0, VoiceFXFormat.percent)
-                VoiceFXSettingSlider(controller, "Harmony Shift", \.harmonySemitones, -12.0...12.0, VoiceFXFormat.semitones)
-                VoiceFXSettingSlider(controller, "Harmony Mix", \.harmonyMix, 0.0...1.0, VoiceFXFormat.percent)
-                VoiceFXSettingSlider(controller, "Dry Voice Blend", \.pitchDryMix, 0.0...1.0, VoiceFXFormat.percent)
+        VoiceFXCard(title: "Pitch, Formant & Sub-Octave", iconName: "waveform.path.ecg", helpText: VoiceFXHelp.pitchCard) {
+            VoiceFXModuleSection(
+                controller: controller,
+                title: "Enable Pitch & Layering",
+                keyPath: \.pitchEnabled,
+                badgeText: pitchBadge,
+                helpText: VoiceFXHelp.pitchSection
+            ) {
+                VoiceFXSettingSlider(controller, \.pitchSemitones, .pitchSemitones)
+                VoiceFXSettingSlider(controller, \.formantShiftSemitones, .formantShift)
+                VoiceFXSettingSlider(controller, \.subOctaveMix, .subOctave)
+                VoiceFXSettingSlider(controller, \.harmonySemitones, .harmonyShift)
+                VoiceFXSettingSlider(controller, \.harmonyMix, .harmonyMix)
+                VoiceFXSettingSlider(controller, \.pitchDryMix, .pitchDry)
             }
         }
     }
@@ -356,38 +373,41 @@ private struct VoiceFXDynamicsCard: View {
     let controller: VoiceFXController
 
     var body: some View {
-        VoiceFXCard(title: "Cleanup & Vocal Dynamics", iconName: "gauge.with.dots.needle.67percent") {
-            VStack(alignment: .leading, spacing: 8) {
+        VoiceFXCard(title: "Cleanup & Vocal Dynamics", iconName: "gauge.with.dots.needle.67percent", helpText: VoiceFXHelp.dynamicsCard) {
+            VStack(alignment: .leading, spacing: 7) {
                 VoiceFXModuleSection(
                     controller: controller,
                     title: "Pre-FX Noise Gate",
                     keyPath: \.gateEnabled,
-                    badgeText: grText(controller.meters.gateReductionDB)
+                    badgeText: grText(controller.meters.gateReductionDB),
+                    helpText: VoiceFXHelp.gateSection
                 ) {
-                    VoiceFXSettingSlider(controller, "Threshold", \.gateThresholdDB, -70.0...(-15.0), VoiceFXFormat.decibelsInt)
-                    VoiceFXSettingSlider(controller, "Release", \.gateReleaseMs, 20.0...500.0, VoiceFXFormat.millisecondsInt)
+                    VoiceFXSettingSlider(controller, \.gateThresholdDB, .gateThreshold)
+                    VoiceFXSettingSlider(controller, \.gateReleaseMs, .gateRelease)
                 }
                 Divider()
                 VoiceFXModuleSection(
                     controller: controller,
                     title: "Vocal Compressor",
                     keyPath: \.compressorEnabled,
-                    badgeText: grText(controller.meters.compressorReductionDB)
+                    badgeText: grText(controller.meters.compressorReductionDB),
+                    helpText: VoiceFXHelp.compressorSection
                 ) {
-                    VoiceFXSettingSlider(controller, "Threshold", \.compressorThresholdDB, -40.0...0.0, VoiceFXFormat.decibelsInt)
-                    VoiceFXSettingSlider(controller, "Ratio", \.compressorRatio, 1.5...12.0, VoiceFXFormat.ratio)
-                    VoiceFXSettingSlider(controller, "Makeup", \.compressorMakeupDB, 0.0...18.0, VoiceFXFormat.positiveDB)
+                    VoiceFXSettingSlider(controller, \.compressorThresholdDB, .compThreshold)
+                    VoiceFXSettingSlider(controller, \.compressorRatio, .compRatio)
+                    VoiceFXSettingSlider(controller, \.compressorMakeupDB, .compMakeup)
                 }
                 Divider()
                 VoiceFXModuleSection(
                     controller: controller,
                     title: "Dynamic De-Esser",
                     keyPath: \.deEsserEnabled,
-                    badgeText: grText(controller.meters.deEsserReductionDB)
+                    badgeText: grText(controller.meters.deEsserReductionDB),
+                    helpText: VoiceFXHelp.deEsserSection
                 ) {
-                    VoiceFXSettingSlider(controller, "Frequency", \.deEsserFrequencyHz, 4000.0...9000.0, VoiceFXFormat.hertzInt)
-                    VoiceFXSettingSlider(controller, "Threshold", \.deEsserThresholdDB, -45.0...(-6.0), VoiceFXFormat.decibelsInt)
-                    VoiceFXSettingSlider(controller, "Max Cut", \.deEsserMaxReductionDB, 0.0...15.0, VoiceFXFormat.decibelsTenths)
+                    VoiceFXSettingSlider(controller, \.deEsserFrequencyHz, .deEsserFreq)
+                    VoiceFXSettingSlider(controller, \.deEsserThresholdDB, .deEsserThreshold)
+                    VoiceFXSettingSlider(controller, \.deEsserMaxReductionDB, .deEsserMaxCut)
                 }
             }
         }
@@ -402,33 +422,43 @@ private struct VoiceFXTextureCard: View {
     let controller: VoiceFXController
 
     var body: some View {
-        VoiceFXCard(title: "Texture & Character FX", iconName: "bolt.horizontal.circle") {
-            VStack(alignment: .leading, spacing: 8) {
-                VoiceFXModuleSection(controller: controller, title: "Growl / Overdrive", keyPath: \.driveEnabled) {
-                    VoiceFXSettingSlider(controller, "Drive", \.driveAmount, 0.0...1.0, VoiceFXFormat.percent)
-                    VoiceFXSettingSlider(controller, "Dark / Bright Tone", \.driveTone, -1.0...1.0, VoiceFXFormat.signedTone)
+        VoiceFXCard(title: "Texture & Character FX", iconName: "bolt.horizontal.circle", helpText: VoiceFXHelp.textureCard) {
+            VStack(alignment: .leading, spacing: 7) {
+                VoiceFXModuleSection(
+                    controller: controller, title: "Growl / Overdrive", keyPath: \.driveEnabled, helpText: VoiceFXHelp.driveSection
+                ) {
+                    VoiceFXSettingSlider(controller, \.driveAmount, .driveAmount)
+                    VoiceFXSettingSlider(controller, \.driveTone, .driveTone)
                 }
                 Divider()
-                VoiceFXModuleSection(controller: controller, title: "8-Band Robot Vocoder", keyPath: \.robotizeEnabled) {
-                    VoiceFXSettingSlider(controller, "Pitch", \.robotFrequencyHz, 55.0...330.0, VoiceFXFormat.hertzInt)
-                    VoiceFXSettingSlider(controller, "Mix", \.robotMix, 0.0...1.0, VoiceFXFormat.percent)
+                VoiceFXModuleSection(
+                    controller: controller, title: "8-Band Robot Vocoder", keyPath: \.robotizeEnabled, helpText: VoiceFXHelp.vocoderSection
+                ) {
+                    VoiceFXSettingSlider(controller, \.robotFrequencyHz, .vocoderPitch)
+                    VoiceFXSettingSlider(controller, \.robotMix, .vocoderMix)
                 }
                 Divider()
-                VoiceFXModuleSection(controller: controller, title: "Ring Modulator", keyPath: \.ringModEnabled) {
-                    VoiceFXSettingSlider(controller, "Carrier", \.ringModFrequencyHz, 20.0...800.0, VoiceFXFormat.hertzInt)
-                    VoiceFXSettingSlider(controller, "Mix", \.ringModMix, 0.0...1.0, VoiceFXFormat.percent)
+                VoiceFXModuleSection(
+                    controller: controller, title: "Ring Modulator", keyPath: \.ringModEnabled, helpText: VoiceFXHelp.ringModSection
+                ) {
+                    VoiceFXSettingSlider(controller, \.ringModFrequencyHz, .ringModFreq)
+                    VoiceFXSettingSlider(controller, \.ringModMix, .ringModMix)
                 }
                 Divider()
-                VoiceFXModuleSection(controller: controller, title: "Bitcrusher", keyPath: \.crusherEnabled) {
-                    VoiceFXSettingSlider(controller, "Bit Depth", \.bitDepth, 4.0...16.0, VoiceFXFormat.bits)
+                VoiceFXModuleSection(
+                    controller: controller, title: "Bitcrusher", keyPath: \.crusherEnabled, helpText: VoiceFXHelp.crusherSection
+                ) {
+                    VoiceFXSettingSlider(controller, \.bitDepth, .crusherBits)
                     downsampleSlider
-                    VoiceFXSettingSlider(controller, "Mix", \.crusherMix, 0.0...1.0, VoiceFXFormat.percent)
+                    VoiceFXSettingSlider(controller, \.crusherMix, .crusherMix)
                 }
                 Divider()
-                VoiceFXModuleSection(controller: controller, title: "Chorus Micro-Doubler", keyPath: \.chorusEnabled) {
-                    VoiceFXSettingSlider(controller, "Rate", \.chorusRateHz, 0.1...5.0, VoiceFXFormat.hertzDecimal)
-                    VoiceFXSettingSlider(controller, "Depth", \.chorusDepthMs, 1.0...15.0, VoiceFXFormat.millisecondsTenths)
-                    VoiceFXSettingSlider(controller, "Mix", \.chorusMix, 0.0...1.0, VoiceFXFormat.percent)
+                VoiceFXModuleSection(
+                    controller: controller, title: "Chorus Micro-Doubler", keyPath: \.chorusEnabled, helpText: VoiceFXHelp.chorusSection
+                ) {
+                    VoiceFXSettingSlider(controller, \.chorusRateHz, .chorusRate)
+                    VoiceFXSettingSlider(controller, \.chorusDepthMs, .chorusDepth)
+                    VoiceFXSettingSlider(controller, \.chorusMix, .chorusMix)
                 }
             }
         }
@@ -436,10 +466,8 @@ private struct VoiceFXTextureCard: View {
 
     private var downsampleSlider: some View {
         VoiceFXSliderRow(
-            label: "Downsample",
             value: Double(controller.settings.downsampleFactor),
-            range: 1.0...16.0,
-            format: VoiceFXFormat.downsample,
+            spec: .crusherDownsample,
             onChange: { val, persist in
                 controller.mutateSettings(persist: persist) { $0.downsampleFactor = Int(val.rounded()) }
             }
@@ -451,8 +479,8 @@ private struct VoiceFXSpaceCard: View {
     let controller: VoiceFXController
 
     var body: some View {
-        VoiceFXCard(title: "Space & Environment FX", iconName: "building.columns") {
-            VStack(alignment: .leading, spacing: 8) {
+        VoiceFXCard(title: "Space & Environment FX", iconName: "building.columns", helpText: VoiceFXHelp.spaceCard) {
+            VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Toggle("Reverb", isOn: Binding(
                         get: { controller.settings.reverbEnabled },
@@ -465,21 +493,27 @@ private struct VoiceFXSpaceCard: View {
                     }
                     .labelsHidden()
                     .frame(width: 145)
+                    .help("Choose the acoustic room character: Dark Cavern, Cathedral Hall, Metal Helmet, or Tight Booth.")
                     .accessibilityLabel("Reverb room style")
                 }
-                VStack(spacing: 5) {
-                    VoiceFXSettingSlider(controller, "Decay", \.reverbDecay, 0.1...0.95, VoiceFXFormat.percent)
-                    VoiceFXSettingSlider(controller, "Damping", \.reverbDamping, 0.0...1.0, VoiceFXFormat.percent)
-                    VoiceFXSettingSlider(controller, "Mix", \.reverbMix, 0.0...0.75, VoiceFXFormat.percent)
+                .contentShape(Rectangle())
+                .help(VoiceFXHelp.reverbSection)
+
+                VStack(spacing: 4) {
+                    VoiceFXSettingSlider(controller, \.reverbDecay, .reverbDecay)
+                    VoiceFXSettingSlider(controller, \.reverbDamping, .reverbDamping)
+                    VoiceFXSettingSlider(controller, \.reverbMix, .reverbMix)
                 }
                 .opacity(controller.settings.reverbEnabled ? 1.0 : 0.55)
 
                 Divider()
 
-                VoiceFXModuleSection(controller: controller, title: "Echo / Slapback Delay", keyPath: \.delayEnabled) {
-                    VoiceFXSettingSlider(controller, "Time", \.delayTimeMs, 15.0...600.0, VoiceFXFormat.millisecondsInt)
-                    VoiceFXSettingSlider(controller, "Feedback", \.delayFeedback, 0.0...0.75, VoiceFXFormat.percent)
-                    VoiceFXSettingSlider(controller, "Mix", \.delayMix, 0.0...0.65, VoiceFXFormat.percent)
+                VoiceFXModuleSection(
+                    controller: controller, title: "Echo / Slapback Delay", keyPath: \.delayEnabled, helpText: VoiceFXHelp.delaySection
+                ) {
+                    VoiceFXSettingSlider(controller, \.delayTimeMs, .delayTime)
+                    VoiceFXSettingSlider(controller, \.delayFeedback, .delayFeedback)
+                    VoiceFXSettingSlider(controller, \.delayMix, .delayMix)
                 }
             }
         }
@@ -533,13 +567,14 @@ private struct VoiceFXHotkeysFooter: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 8)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+        .help(VoiceFXHelp.hotkeysFooter)
     }
 }
 
-// MARK: - Save Preset Sheet & Leaf Primitives
+// MARK: - Save Preset Sheet
 
 private struct SaveVoiceFXPresetSheet: View {
     let controller: VoiceFXController

@@ -299,12 +299,12 @@ final class VoicePreviewAndStoreTests: XCTestCase {
 
         // 1.0 doubles depth/grit/space and clamps safely within valid DSP bounds.
         let maxed = VoiceFXMacros(depth: 1.0, grit: 1.0, space: 1.0, mix: 0.9).applied(to: dragon)
-        XCTAssertEqual(maxed.pitchSemitones, -9.0, accuracy: 1e-6)        // -4.5 * 2
-        XCTAssertEqual(maxed.formantShiftSemitones, -12.0, accuracy: 1e-6) // -6.0 * 2 (at -12 clamp)
-        XCTAssertEqual(maxed.subOctaveMix, 1.0, accuracy: 1e-6)           // 0.58 * 2 -> clamped to 1.0
-        XCTAssertEqual(maxed.harmonyMix, 0.44, accuracy: 1e-6)            // 0.22 * 2
-        XCTAssertEqual(maxed.driveAmount, 0.84, accuracy: 1e-6)           // 0.42 * 2
-        XCTAssertEqual(maxed.reverbMix, 0.52, accuracy: 1e-6)             // 0.26 * 2 <= 0.75
+        XCTAssertEqual(maxed.pitchSemitones, max(dragon.pitchSemitones * 2.0, -12.0), accuracy: 1e-6)
+        XCTAssertEqual(maxed.formantShiftSemitones, max(dragon.formantShiftSemitones * 2.0, -12.0), accuracy: 1e-6)
+        XCTAssertEqual(maxed.subOctaveMix, min(dragon.subOctaveMix * 2.0, 1.0), accuracy: 1e-6)
+        XCTAssertEqual(maxed.harmonyMix, min(dragon.harmonyMix * 2.0, 1.0), accuracy: 1e-6)
+        XCTAssertEqual(maxed.driveAmount, min(dragon.driveAmount * 2.0, 1.0), accuracy: 1e-6)
+        XCTAssertEqual(maxed.reverbMix, min(dragon.reverbMix * 2.0, 0.75), accuracy: 1e-6)
         XCTAssertEqual(maxed.globalMix, 0.9, accuracy: 1e-6)
 
         // Test upper clamping when doubling exceeds domain ceilings.

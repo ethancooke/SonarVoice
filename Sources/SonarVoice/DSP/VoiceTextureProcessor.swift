@@ -99,11 +99,11 @@ public struct VoiceTextureParameters: Equatable, Sendable {
 
         let robotFreq = sanitize(settings.robotFrequencyHz, fallback: 110.0, min: 55.0, max: 330.0)
         let robotMix = Float(sanitize(settings.robotMix, fallback: 1.0, min: 0.0, max: 1.0))
-        let analysisBands = makeVocoderBank(q: 1.9, sampleRate: sr)
-        let synthesisBands = makeVocoderBank(q: 2.2, sampleRate: sr)
-        let vocAttack = GainMath.smoothingCoefficient(timeConstant: 0.0035, sampleRate: sr)
-        let vocRelease = GainMath.smoothingCoefficient(timeConstant: 0.020, sampleRate: sr)
-        let vocSmooth = GainMath.smoothingCoefficient(timeConstant: 0.0018, sampleRate: sr)
+        let analysisBands = makeVocoderBank(q: 3.2, sampleRate: sr)
+        let synthesisBands = makeVocoderBank(q: 3.8, sampleRate: sr)
+        let vocAttack = GainMath.smoothingCoefficient(timeConstant: 0.0025, sampleRate: sr)
+        let vocRelease = GainMath.smoothingCoefficient(timeConstant: 0.014, sampleRate: sr)
+        let vocSmooth = GainMath.smoothingCoefficient(timeConstant: 0.0014, sampleRate: sr)
 
         let ringFreq = sanitize(settings.ringModFrequencyHz, fallback: 90.0, min: 20.0, max: 800.0)
         let ringMix = Float(sanitize(settings.ringModMix, fallback: 0.5, min: 0.0, max: 1.0))
@@ -415,6 +415,7 @@ public final class VoiceTextureProcessor {
             let x = Double(dry)
 
             // 1. 8-band vocal analysis + fast/release envelope tracking
+            var consonantDetail: Float = 0.0
             for band in 0..<Self.vocoderBands {
                 let c = analysisCoeffs[band]
                 let base = band * 2
@@ -424,7 +425,11 @@ public final class VoiceTextureProcessor {
                 analysisState[base] = c.b1 * x + z2 - c.a1 * y
                 analysisState[base + 1] = c.b2 * x - c.a2 * y
 
-                let rect = abs(Float(y))
+                let yF = Float(y)
+                if band >= 6 {
+                    consonantDetail += yF
+                }
+                let rect = abs(yF)
                 var rEnv = vocoderRawEnv[band]
                 let coeff = rect > rEnv ? att : rel
                 rEnv += coeff * (rect - rEnv)
@@ -438,7 +443,7 @@ public final class VoiceTextureProcessor {
             // 2. Band-limited glottal pulse/sawtooth carrier + unvoiced consonant noise assist
             let carrier = nextVocoderExcitation(dt: dt)
 
-            // 3. 8-band synthesis filterbank modulated by vocal envelopes
+            // 3. 8-band synthesis filterbank modulated by vocal envelopes + subtle HF consonant bypass
             var wetSum: Float = 0.0
             for band in 0..<Self.vocoderBands {
                 let c = synthesisCoeffs[band]
@@ -451,7 +456,8 @@ public final class VoiceTextureProcessor {
                 wetSum += Float(y) * vocoderSmoothEnv[band]
             }
 
-            let vocoded = Float(1.2 * tanh(Double(wetSum * 4.2) / 1.2))
+            let shaped = wetSum * 5.2 + consonantDetail * 0.24
+            let vocoded = Float(1.2 * tanh(Double(shaped) / 1.2))
             buffer[i] = dry * dryGain + vocoded * mix
         }
 
