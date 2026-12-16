@@ -1,3 +1,6 @@
+import AppKit
+import SonarVoiceShared
+import SwiftUI
 import XCTest
 @testable import SonarVoice
 
@@ -215,4 +218,63 @@ final class VoiceFXControllerTests: XCTestCase {
         controller.selectPresetSlot(1)
         XCTAssertEqual(controller.activePresetID, VoiceFXPreset.builtInPresets[1].id)
     }
+
+    func testTabSwitchBetweenParametricEQAndVoiceFXIsFast() {
+        let model = AppModel(
+            audioEngine: TabBenchMockEngine(),
+            profileManager: ProfileManager(store: nil)
+        )
+        let hosting = NSHostingView(rootView: ContentView().environment(model))
+        hosting.frame = NSRect(x: 0, y: 0, width: 980, height: 640)
+        hosting.layoutSubtreeIfNeeded()
+
+        // Warm up once, then measure steady-state tab switching speed.
+        model.selectedTab = .voiceFX
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        hosting.layoutSubtreeIfNeeded()
+        model.selectedTab = .parametricEQ
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        hosting.layoutSubtreeIfNeeded()
+
+        let t0 = CFAbsoluteTimeGetCurrent()
+        model.selectedTab = .voiceFX
+        hosting.layoutSubtreeIfNeeded()
+        let toVoiceFXMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+
+        let t1 = CFAbsoluteTimeGetCurrent()
+        model.selectedTab = .parametricEQ
+        hosting.layoutSubtreeIfNeeded()
+        let toEQMs = (CFAbsoluteTimeGetCurrent() - t1) * 1000.0
+
+        NSLog("TabSwitchBenchmark: toVoiceFX=%.2f ms, toEQ=%.2f ms", toVoiceFXMs, toEQMs)
+        // Sanity bound: switching tabs must remain snappy (< 120 ms even in Debug).
+        XCTAssertLessThan(toVoiceFXMs, 120.0, "Switching to Voice FX took \(toVoiceFXMs) ms")
+        XCTAssertLessThan(toEQMs, 120.0, "Switching to Parametric EQ took \(toEQMs) ms")
+    }
+}
+
+private final class TabBenchMockEngine: AudioEngineProtocol {
+    var state: AudioEngineState = .idle
+    var onStateChange: ((AudioEngineState) -> Void)?
+    var virtualMicStatus: VirtualMicSinkStatus = .idle
+    var onVirtualMicStatusChange: ((VirtualMicSinkStatus) -> Void)?
+    var onSpectrum: (([Float], [Float]) -> Void)?
+    func setSpectrumEnabled(_ enabled: Bool) {}
+    func start() {}
+    func stop() {}
+    func setBypass(_ bypassed: Bool) {}
+    func setPreamp(_ db: Double) {}
+    func setOutputGain(_ db: Double) {}
+    func setLimiterEnabled(_ enabled: Bool) {}
+    func loadProfile(_ profile: EQProfile) {}
+    func selectInputDevice(uid: String?) {}
+    func setInputChannelMode(_ mode: InputChannelMode) {}
+    func setVirtualMicChannelMode(_ mode: VirtualMicChannelMode) {}
+    func latestInputPeakLinear() -> Float { 0 }
+    func inputClipLatched() -> Bool { false }
+    func clearInputClipLatch() {}
+    func latestOutputPeakLinear() -> Float { 0 }
+    func outputClipLatched() -> Bool { false }
+    func clearOutputClipLatch() {}
+    func inputActivity() -> AudioInputActivity { AudioInputActivity(renderCycles: 0, signalCycles: 0) }
 }

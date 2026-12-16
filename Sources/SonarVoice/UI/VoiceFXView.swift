@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Full Voice FX tab UI (#1–#14): character preset switcher, self-check loopback bar,
-/// 4-slider macro deck, balanced 2-column masonry DSP rack, and global hotkeys footer.
+/// 4-slider macro deck, balanced 2-column masonry DSP rack, global hotkeys footer,
+/// and an instant-response docked guidance bar.
 public struct VoiceFXView: View {
     private let controller: VoiceFXController
     private let isEngineRunning: Bool
@@ -9,6 +10,7 @@ public struct VoiceFXView: View {
     private let shortcutLegend: [(keys: String, label: String)]
 
     @State private var showingSavePresetSheet = false
+    @State private var hoverGuide = VoiceFXHoverGuide()
 
     public init(
         controller: VoiceFXController,
@@ -23,32 +25,44 @@ public struct VoiceFXView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                if !isEngineRunning { engineStoppedBanner }
-                VoiceFXHeaderCard(controller: controller, showingSavePresetSheet: $showingSavePresetSheet)
-                VoiceFXPreviewBar(controller: controller)
-                VoiceFXMacroDeck(controller: controller)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !isEngineRunning { engineStoppedBanner }
+                    VoiceFXHeaderCard(
+                        controller: controller,
+                        hoverGuide: hoverGuide,
+                        showingSavePresetSheet: $showingSavePresetSheet
+                    )
+                    VoiceFXPreviewBar(controller: controller, hoverGuide: hoverGuide)
+                    VoiceFXMacroDeck(controller: controller, hoverGuide: hoverGuide)
 
-                // Independent 2-column masonry stack prevents row-height gaps
-                // underneath shorter cards (e.g. Pitch/Formant above Texture).
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(spacing: 10) {
-                        VoiceFXPitchCard(controller: controller)
-                        VoiceFXTextureCard(controller: controller)
-                    }
-                    .frame(maxWidth: .infinity)
+                    // Independent 2-column masonry stack prevents row-height gaps
+                    // underneath shorter cards (e.g. Pitch/Formant above Texture).
+                    HStack(alignment: .top, spacing: 10) {
+                        VStack(spacing: 10) {
+                            VoiceFXPitchCard(controller: controller, hoverGuide: hoverGuide)
+                            VoiceFXTextureCard(controller: controller, hoverGuide: hoverGuide)
+                        }
+                        .frame(maxWidth: .infinity)
 
-                    VStack(spacing: 10) {
-                        VoiceFXDynamicsCard(controller: controller)
-                        VoiceFXSpaceCard(controller: controller)
+                        VStack(spacing: 10) {
+                            VoiceFXDynamicsCard(controller: controller, hoverGuide: hoverGuide)
+                            VoiceFXSpaceCard(controller: controller, hoverGuide: hoverGuide)
+                        }
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity)
+
+                    VoiceFXHotkeysFooter(
+                        controller: controller,
+                        hoverGuide: hoverGuide,
+                        shortcutLegend: shortcutLegend
+                    )
                 }
-
-                VoiceFXHotkeysFooter(controller: controller, shortcutLegend: shortcutLegend)
+                .padding(12)
             }
-            .padding(12)
+
+            VoiceFXGuideBar(guide: hoverGuide)
         }
         .sheet(isPresented: $showingSavePresetSheet) {
             SaveVoiceFXPresetSheet(controller: controller)
@@ -101,10 +115,16 @@ private struct FeaturedArchetype: Identifiable {
 
 private struct VoiceFXHeaderCard: View {
     let controller: VoiceFXController
+    let hoverGuide: VoiceFXHoverGuide
     @Binding var showingSavePresetSheet: Bool
 
     var body: some View {
-        VoiceFXCard(title: "Character Voice Rack", iconName: "sparkles.tv", helpText: VoiceFXHelp.headerCard) {
+        VoiceFXCard(
+            title: "Character Voice Rack",
+            iconName: "sparkles.tv",
+            helpText: VoiceFXHelp.headerCard,
+            hoverGuide: hoverGuide
+        ) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
                     Toggle("Voice FX", isOn: enabledBinding)
@@ -127,7 +147,7 @@ private struct VoiceFXHeaderCard: View {
                     Spacer(minLength: 0)
                 }
 
-                Text(controller.activePreset?.tagline ?? "Manual rack configuration — hover any header or slider for tips.")
+                Text(controller.activePreset?.tagline ?? "Manual rack configuration — hover any control for tips.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -218,9 +238,15 @@ private struct VoiceFXArchetypeChip: View {
 
 private struct VoiceFXPreviewBar: View {
     let controller: VoiceFXController
+    let hoverGuide: VoiceFXHoverGuide
 
     var body: some View {
-        VoiceFXCard(title: "Self-Check Preview & Headphone Loopback", iconName: "headphones", helpText: VoiceFXHelp.previewCard) {
+        VoiceFXCard(
+            title: "Self-Check Preview & Headphone Loopback",
+            iconName: "headphones",
+            helpText: VoiceFXHelp.previewCard,
+            hoverGuide: hoverGuide
+        ) {
             HStack(spacing: 12) {
                 Button(isRecording ? "Stop & Play" : "Record 5s Voice Check") { controller.triggerVoiceCheck() }
                     .buttonStyle(.borderedProminent)
@@ -303,13 +329,18 @@ private struct VoiceFXPreviewBar: View {
 
 private struct VoiceFXMacroDeck: View {
     let controller: VoiceFXController
-    private let columns = [GridItem(.flexible(minimum: 260), spacing: 16), GridItem(.flexible(minimum: 260), spacing: 16)]
+    let hoverGuide: VoiceFXHoverGuide
 
     var body: some View {
-        VoiceFXCard(title: "Quick Macro Deck", iconName: "dial.medium.fill", helpText: VoiceFXHelp.macroCard) {
+        VoiceFXCard(
+            title: "Quick Macro Deck",
+            iconName: "dial.medium.fill",
+            helpText: VoiceFXHelp.macroCard,
+            hoverGuide: hoverGuide
+        ) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Scale the active preset smoothly (100% = authored baseline). Hover any control for guidance.")
+                    Text("Scale the active preset smoothly (100% = authored baseline). Hover or click (?) for guidance.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -319,11 +350,15 @@ private struct VoiceFXMacroDeck: View {
                         .disabled(controller.macros == .neutral)
                         .help("Return all four macro sliders to the preset’s authored 100% baseline.")
                 }
-                LazyVGrid(columns: columns, spacing: 5) {
-                    macroSlider(\.depth, .macroDepth)
-                    macroSlider(\.grit, .macroGrit)
-                    macroSlider(\.space, .macroSpace)
-                    macroSlider(\.mix, .macroMix)
+                HStack(spacing: 16) {
+                    VStack(spacing: 5) {
+                        macroSlider(\.depth, .macroDepth)
+                        macroSlider(\.space, .macroSpace)
+                    }
+                    VStack(spacing: 5) {
+                        macroSlider(\.grit, .macroGrit)
+                        macroSlider(\.mix, .macroMix)
+                    }
                 }
             }
         }
@@ -333,6 +368,7 @@ private struct VoiceFXMacroDeck: View {
         VoiceFXSliderRow(
             value: controller.macros[keyPath: keyPath],
             spec: spec,
+            hoverGuide: hoverGuide,
             onChange: { newValue, persist in
                 var next = controller.macros
                 next[keyPath: keyPath] = newValue
@@ -365,22 +401,29 @@ private struct VoiceFXGRBadge: View {
 
 private struct VoiceFXPitchCard: View {
     let controller: VoiceFXController
+    let hoverGuide: VoiceFXHoverGuide
 
     var body: some View {
-        VoiceFXCard(title: "Pitch, Formant & Sub-Octave", iconName: "waveform.path.ecg", helpText: VoiceFXHelp.pitchCard) {
+        VoiceFXCard(
+            title: "Pitch, Formant & Sub-Octave",
+            iconName: "waveform.path.ecg",
+            helpText: VoiceFXHelp.pitchCard,
+            hoverGuide: hoverGuide
+        ) {
             VoiceFXModuleSection(
                 controller: controller,
                 title: "Enable Pitch & Layering",
                 keyPath: \.pitchEnabled,
                 helpText: VoiceFXHelp.pitchSection,
+                hoverGuide: hoverGuide,
                 badge: VoiceFXPitchBadge(controller: controller)
             ) {
-                VoiceFXSettingSlider(controller, \.pitchSemitones, .pitchSemitones)
-                VoiceFXSettingSlider(controller, \.formantShiftSemitones, .formantShift)
-                VoiceFXSettingSlider(controller, \.subOctaveMix, .subOctave)
-                VoiceFXSettingSlider(controller, \.harmonySemitones, .harmonyShift)
-                VoiceFXSettingSlider(controller, \.harmonyMix, .harmonyMix)
-                VoiceFXSettingSlider(controller, \.pitchDryMix, .pitchDry)
+                VoiceFXSettingSlider(controller, \.pitchSemitones, .pitchSemitones, guide: hoverGuide)
+                VoiceFXSettingSlider(controller, \.formantShiftSemitones, .formantShift, guide: hoverGuide)
+                VoiceFXSettingSlider(controller, \.subOctaveMix, .subOctave, guide: hoverGuide)
+                VoiceFXSettingSlider(controller, \.harmonySemitones, .harmonyShift, guide: hoverGuide)
+                VoiceFXSettingSlider(controller, \.harmonyMix, .harmonyMix, guide: hoverGuide)
+                VoiceFXSettingSlider(controller, \.pitchDryMix, .pitchDry, guide: hoverGuide)
             }
         }
     }
@@ -388,19 +431,26 @@ private struct VoiceFXPitchCard: View {
 
 private struct VoiceFXDynamicsCard: View {
     let controller: VoiceFXController
+    let hoverGuide: VoiceFXHoverGuide
 
     var body: some View {
-        VoiceFXCard(title: "Cleanup & Vocal Dynamics", iconName: "gauge.with.dots.needle.67percent", helpText: VoiceFXHelp.dynamicsCard) {
+        VoiceFXCard(
+            title: "Cleanup & Vocal Dynamics",
+            iconName: "gauge.with.dots.needle.67percent",
+            helpText: VoiceFXHelp.dynamicsCard,
+            hoverGuide: hoverGuide
+        ) {
             VStack(alignment: .leading, spacing: 7) {
                 VoiceFXModuleSection(
                     controller: controller,
                     title: "Pre-FX Noise Gate",
                     keyPath: \.gateEnabled,
                     helpText: VoiceFXHelp.gateSection,
+                    hoverGuide: hoverGuide,
                     badge: VoiceFXGRBadge(controller: controller, keyPath: \.gateReductionDB)
                 ) {
-                    VoiceFXSettingSlider(controller, \.gateThresholdDB, .gateThreshold)
-                    VoiceFXSettingSlider(controller, \.gateReleaseMs, .gateRelease)
+                    VoiceFXSettingSlider(controller, \.gateThresholdDB, .gateThreshold, guide: hoverGuide)
+                    VoiceFXSettingSlider(controller, \.gateReleaseMs, .gateRelease, guide: hoverGuide)
                 }
                 Divider()
                 VoiceFXModuleSection(
@@ -408,11 +458,12 @@ private struct VoiceFXDynamicsCard: View {
                     title: "Vocal Compressor",
                     keyPath: \.compressorEnabled,
                     helpText: VoiceFXHelp.compressorSection,
+                    hoverGuide: hoverGuide,
                     badge: VoiceFXGRBadge(controller: controller, keyPath: \.compressorReductionDB)
                 ) {
-                    VoiceFXSettingSlider(controller, \.compressorThresholdDB, .compThreshold)
-                    VoiceFXSettingSlider(controller, \.compressorRatio, .compRatio)
-                    VoiceFXSettingSlider(controller, \.compressorMakeupDB, .compMakeup)
+                    VoiceFXSettingSlider(controller, \.compressorThresholdDB, .compThreshold, guide: hoverGuide)
+                    VoiceFXSettingSlider(controller, \.compressorRatio, .compRatio, guide: hoverGuide)
+                    VoiceFXSettingSlider(controller, \.compressorMakeupDB, .compMakeup, guide: hoverGuide)
                 }
                 Divider()
                 VoiceFXModuleSection(
@@ -420,11 +471,12 @@ private struct VoiceFXDynamicsCard: View {
                     title: "Dynamic De-Esser",
                     keyPath: \.deEsserEnabled,
                     helpText: VoiceFXHelp.deEsserSection,
+                    hoverGuide: hoverGuide,
                     badge: VoiceFXGRBadge(controller: controller, keyPath: \.deEsserReductionDB)
                 ) {
-                    VoiceFXSettingSlider(controller, \.deEsserFrequencyHz, .deEsserFreq)
-                    VoiceFXSettingSlider(controller, \.deEsserThresholdDB, .deEsserThreshold)
-                    VoiceFXSettingSlider(controller, \.deEsserMaxReductionDB, .deEsserMaxCut)
+                    VoiceFXSettingSlider(controller, \.deEsserFrequencyHz, .deEsserFreq, guide: hoverGuide)
+                    VoiceFXSettingSlider(controller, \.deEsserThresholdDB, .deEsserThreshold, guide: hoverGuide)
+                    VoiceFXSettingSlider(controller, \.deEsserMaxReductionDB, .deEsserMaxCut, guide: hoverGuide)
                 }
             }
         }
@@ -433,45 +485,56 @@ private struct VoiceFXDynamicsCard: View {
 
 private struct VoiceFXTextureCard: View {
     let controller: VoiceFXController
+    let hoverGuide: VoiceFXHoverGuide
 
     var body: some View {
-        VoiceFXCard(title: "Texture & Character FX", iconName: "bolt.horizontal.circle", helpText: VoiceFXHelp.textureCard) {
+        VoiceFXCard(
+            title: "Texture & Character FX",
+            iconName: "bolt.horizontal.circle",
+            helpText: VoiceFXHelp.textureCard,
+            hoverGuide: hoverGuide
+        ) {
             VStack(alignment: .leading, spacing: 7) {
                 VoiceFXModuleSection(
-                    controller: controller, title: "Growl / Overdrive", keyPath: \.driveEnabled, helpText: VoiceFXHelp.driveSection
+                    controller: controller, title: "Growl / Overdrive", keyPath: \.driveEnabled,
+                    helpText: VoiceFXHelp.driveSection, hoverGuide: hoverGuide
                 ) {
-                    VoiceFXSettingSlider(controller, \.driveAmount, .driveAmount)
-                    VoiceFXSettingSlider(controller, \.driveTone, .driveTone)
+                    VoiceFXSettingSlider(controller, \.driveAmount, .driveAmount, guide: hoverGuide)
+                    VoiceFXSettingSlider(controller, \.driveTone, .driveTone, guide: hoverGuide)
                 }
                 Divider()
                 VoiceFXModuleSection(
-                    controller: controller, title: "8-Band Robot Vocoder", keyPath: \.robotizeEnabled, helpText: VoiceFXHelp.vocoderSection
+                    controller: controller, title: "8-Band Robot Vocoder", keyPath: \.robotizeEnabled,
+                    helpText: VoiceFXHelp.vocoderSection, hoverGuide: hoverGuide
                 ) {
-                    VoiceFXSettingSlider(controller, \.robotFrequencyHz, .vocoderPitch)
-                    VoiceFXSettingSlider(controller, \.robotMix, .vocoderMix)
+                    VoiceFXSettingSlider(controller, \.robotFrequencyHz, .vocoderPitch, guide: hoverGuide)
+                    VoiceFXSettingSlider(controller, \.robotMix, .vocoderMix, guide: hoverGuide)
                 }
                 Divider()
                 VoiceFXModuleSection(
-                    controller: controller, title: "Ring Modulator", keyPath: \.ringModEnabled, helpText: VoiceFXHelp.ringModSection
+                    controller: controller, title: "Ring Modulator", keyPath: \.ringModEnabled,
+                    helpText: VoiceFXHelp.ringModSection, hoverGuide: hoverGuide
                 ) {
-                    VoiceFXSettingSlider(controller, \.ringModFrequencyHz, .ringModFreq)
-                    VoiceFXSettingSlider(controller, \.ringModMix, .ringModMix)
+                    VoiceFXSettingSlider(controller, \.ringModFrequencyHz, .ringModFreq, guide: hoverGuide)
+                    VoiceFXSettingSlider(controller, \.ringModMix, .ringModMix, guide: hoverGuide)
                 }
                 Divider()
                 VoiceFXModuleSection(
-                    controller: controller, title: "Bitcrusher", keyPath: \.crusherEnabled, helpText: VoiceFXHelp.crusherSection
+                    controller: controller, title: "Bitcrusher", keyPath: \.crusherEnabled,
+                    helpText: VoiceFXHelp.crusherSection, hoverGuide: hoverGuide
                 ) {
-                    VoiceFXSettingSlider(controller, \.bitDepth, .crusherBits)
+                    VoiceFXSettingSlider(controller, \.bitDepth, .crusherBits, guide: hoverGuide)
                     downsampleSlider
-                    VoiceFXSettingSlider(controller, \.crusherMix, .crusherMix)
+                    VoiceFXSettingSlider(controller, \.crusherMix, .crusherMix, guide: hoverGuide)
                 }
                 Divider()
                 VoiceFXModuleSection(
-                    controller: controller, title: "Chorus Micro-Doubler", keyPath: \.chorusEnabled, helpText: VoiceFXHelp.chorusSection
+                    controller: controller, title: "Chorus Micro-Doubler", keyPath: \.chorusEnabled,
+                    helpText: VoiceFXHelp.chorusSection, hoverGuide: hoverGuide
                 ) {
-                    VoiceFXSettingSlider(controller, \.chorusRateHz, .chorusRate)
-                    VoiceFXSettingSlider(controller, \.chorusDepthMs, .chorusDepth)
-                    VoiceFXSettingSlider(controller, \.chorusMix, .chorusMix)
+                    VoiceFXSettingSlider(controller, \.chorusRateHz, .chorusRate, guide: hoverGuide)
+                    VoiceFXSettingSlider(controller, \.chorusDepthMs, .chorusDepth, guide: hoverGuide)
+                    VoiceFXSettingSlider(controller, \.chorusMix, .chorusMix, guide: hoverGuide)
                 }
             }
         }
@@ -481,6 +544,7 @@ private struct VoiceFXTextureCard: View {
         VoiceFXSliderRow(
             value: Double(controller.settings.downsampleFactor),
             spec: .crusherDownsample,
+            hoverGuide: hoverGuide,
             onChange: { val, persist in
                 controller.mutateSettings(persist: persist) { $0.downsampleFactor = Int(val.rounded()) }
             }
@@ -490,46 +554,52 @@ private struct VoiceFXTextureCard: View {
 
 private struct VoiceFXSpaceCard: View {
     let controller: VoiceFXController
+    let hoverGuide: VoiceFXHoverGuide
 
     var body: some View {
-        VoiceFXCard(title: "Space & Environment FX", iconName: "building.columns", helpText: VoiceFXHelp.spaceCard) {
+        VoiceFXCard(
+            title: "Space & Environment FX",
+            iconName: "building.columns",
+            helpText: VoiceFXHelp.spaceCard,
+            hoverGuide: hoverGuide
+        ) {
             VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Toggle("Reverb", isOn: Binding(
-                        get: { controller.settings.reverbEnabled },
-                        set: { val in controller.mutateSettings { $0.reverbEnabled = val } }
-                    ))
-                    .font(.subheadline.weight(.medium))
-                    Spacer()
-                    Picker("Room", selection: reverbStyleBinding) {
-                        ForEach(VoiceReverbStyle.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                    }
-                    .labelsHidden()
-                    .frame(width: 145)
-                    .help("Choose the acoustic room character: Dark Cavern, Cathedral Hall, Metal Helmet, or Tight Booth.")
-                    .accessibilityLabel("Reverb room style")
+                VoiceFXModuleSection(
+                    controller: controller,
+                    title: "Reverb",
+                    keyPath: \.reverbEnabled,
+                    helpText: VoiceFXHelp.reverbSection,
+                    hoverGuide: hoverGuide,
+                    badge: reverbStylePicker
+                ) {
+                    VoiceFXSettingSlider(controller, \.reverbDecay, .reverbDecay, guide: hoverGuide)
+                    VoiceFXSettingSlider(controller, \.reverbDamping, .reverbDamping, guide: hoverGuide)
+                    VoiceFXSettingSlider(controller, \.reverbMix, .reverbMix, guide: hoverGuide)
                 }
-                .contentShape(Rectangle())
-                .help(VoiceFXHelp.reverbSection)
-
-                VStack(spacing: 4) {
-                    VoiceFXSettingSlider(controller, \.reverbDecay, .reverbDecay)
-                    VoiceFXSettingSlider(controller, \.reverbDamping, .reverbDamping)
-                    VoiceFXSettingSlider(controller, \.reverbMix, .reverbMix)
-                }
-                .opacity(controller.settings.reverbEnabled ? 1.0 : 0.55)
 
                 Divider()
 
                 VoiceFXModuleSection(
-                    controller: controller, title: "Echo / Slapback Delay", keyPath: \.delayEnabled, helpText: VoiceFXHelp.delaySection
+                    controller: controller, title: "Echo / Slapback Delay", keyPath: \.delayEnabled,
+                    helpText: VoiceFXHelp.delaySection, hoverGuide: hoverGuide
                 ) {
-                    VoiceFXSettingSlider(controller, \.delayTimeMs, .delayTime)
-                    VoiceFXSettingSlider(controller, \.delayFeedback, .delayFeedback)
-                    VoiceFXSettingSlider(controller, \.delayMix, .delayMix)
+                    VoiceFXSettingSlider(controller, \.delayTimeMs, .delayTime, guide: hoverGuide)
+                    VoiceFXSettingSlider(controller, \.delayFeedback, .delayFeedback, guide: hoverGuide)
+                    VoiceFXSettingSlider(controller, \.delayMix, .delayMix, guide: hoverGuide)
                 }
             }
         }
+    }
+
+    private var reverbStylePicker: some View {
+        Picker("Room", selection: reverbStyleBinding) {
+            ForEach(VoiceReverbStyle.allCases, id: \.self) { Text($0.displayName).tag($0) }
+        }
+        .labelsHidden()
+        .controlSize(.small)
+        .frame(width: 136)
+        .help("Choose the acoustic room character: Dark Cavern, Cathedral Hall, Metal Helmet, or Tight Booth.")
+        .accessibilityLabel("Reverb room style")
     }
 
     private var reverbStyleBinding: Binding<VoiceReverbStyle> {
@@ -544,6 +614,7 @@ private struct VoiceFXSpaceCard: View {
 
 private struct VoiceFXHotkeysFooter: View {
     let controller: VoiceFXController
+    let hoverGuide: VoiceFXHoverGuide
     let shortcutLegend: [(keys: String, label: String)]
 
     var body: some View {
@@ -554,6 +625,8 @@ private struct VoiceFXHotkeysFooter: View {
             ))
             .toggleStyle(.switch)
             .controlSize(.small)
+
+            VoiceFXHelpButton(title: "Global Hotkeys", text: VoiceFXHelp.hotkeysFooter, hoverGuide: hoverGuide)
 
             Divider().frame(height: 16)
 
@@ -583,7 +656,9 @@ private struct VoiceFXHotkeysFooter: View {
         .padding(.vertical, 8)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
-        .help(VoiceFXHelp.hotkeysFooter)
+        .onHover { inside in
+            if inside { hoverGuide.show(title: "Global Hotkeys", detail: VoiceFXHelp.hotkeysFooter) } else { hoverGuide.reset() }
+        }
     }
 }
 

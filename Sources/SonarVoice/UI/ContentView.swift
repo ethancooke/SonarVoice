@@ -1,16 +1,14 @@
+import AppKit
 import SwiftUI
 
 struct ContentView: View {
     @Environment(AppModel.self) private var appModel
     @State private var showingProfileLibrary = false
-    @State private var selectedBandID: UUID?
     @State private var dropErrorMessage: String?
-    @State private var hasLoadedVoiceFX = false
     @AppStorage("showBandsPanel") private var showBandsPanel = true
 
     var body: some View {
         @Bindable var model = appModel
-        let isVoiceFX = appModel.selectedTab == .voiceFX
 
         VStack(spacing: 0) {
             WorkspaceTabHeader()
@@ -18,36 +16,16 @@ struct ContentView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 6)
 
-            // Keep both tab hierarchies alive after first visit so switching
-            // between Parametric EQ and Voice FX is instant without recreating
-            // AppKit NSSplitView / NSSlider / NSSwitch controls.
-            ZStack {
-                parametricEQSplitView
-                    .opacity(isVoiceFX ? 0 : 1)
-                    .allowsHitTesting(!isVoiceFX)
-                    .accessibilityHidden(isVoiceFX)
-
-                if hasLoadedVoiceFX || isVoiceFX {
-                    VStack(spacing: 0) {
-                        EngineStatusBanner()
-                            .padding(.horizontal)
-                        VoiceFXView(
-                            controller: appModel.voiceFX,
-                            isEngineRunning: appModel.isProcessing,
-                            onStartEngine: { appModel.startEngine() },
-                            shortcutLegend: appModel.voiceFXShortcutLegend
-                        )
-                    }
-                    .opacity(isVoiceFX ? 1 : 0)
-                    .allowsHitTesting(isVoiceFX)
-                    .accessibilityHidden(!isVoiceFX)
-                }
-            }
+            // Native borderless NSTabView hosts Parametric EQ and Voice FX in
+            // separate NSHostingViews so switching tabs simply swaps the active
+            // NSView without tearing down views or offscreen-compositing both.
+            NativeWorkspaceTabHost(
+                selectedTab: appModel.selectedTab,
+                appModel: appModel,
+                onShowProfileLibrary: { showingProfileLibrary = true }
+            )
         }
         .frame(minWidth: 740, minHeight: 500)
-        .onChange(of: appModel.selectedTab) { _, tab in
-            if tab == .voiceFX { hasLoadedVoiceFX = true }
-        }
         .navigationTitle("SonarVoice")
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -106,9 +84,98 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder
-    private var parametricEQSplitView: some View {
-        HSplitView {
+    private var saveErrorTitle: String {
+        appModel.profileSaveError == nil ? "Couldn’t Save Mic Binding" : "Couldn’t Save Profile"
+    }
+
+    private func clearSaveErrors() {
+        appModel.clearProfileSaveError()
+        appModel.clearMicBindingSaveError()
+    }
+
+    private func handleDroppedFiles(_ urls: [URL]) {
+        var failures: [String] = []
+        for url in urls {
+            if (try? appModel.importProfile(from: url)) != nil { continue }
+            failures.append(url.lastPathComponent)
+        }
+        if !failures.isEmpty {
+            dropErrorMessage = "Could not import: \(failures.joined(separator: ", ")). Files must be SonarVoice profile JSON."
+        }
+    }
+}
+
+private struct NativeWorkspaceTabHost: NSViewRepresentable {
+    let selectedTab: MainWorkspaceTab
+    let appModel: AppModel
+    let onShowProfileLibrary: () -> Void
+
+    final class Coordinator {
+        let eqHost: NSHostingView<AnyView>
+        var fxHost: NSHostingView<AnyView>?
+        let fxItem: NSTabViewItem
+        var activeTab: MainWorkspaceTab = .parametricEQ
+
+        init(appModel: AppModel, onShowProfileLibrary: @escaping () -> Void) {
+            self.eqHost = NSHostingView(
+                rootView: AnyView(
+                    ParametricEQTabView(onShowProfileLibrary: onShowProfileLibrary)
+                        .environment(appModel)
+                )
+            )
+            self.eqHost.sizingOptions = []
+            self.fxItem = NSTabViewItem(identifier: MainWorkspaceTab.voiceFX)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(appModel: appModel, onShowProfileLibrary: onShowProfileLibrary)
+    }
+
+    func makeNSView(context: Context) -> NSTabView {
+        let tabView = NSTabView()
+        tabView.tabViewType = .noTabsNoBorder
+        tabView.drawsBackground = false
+
+        let eqItem = NSTabViewItem(identifier: MainWorkspaceTab.parametricEQ)
+        eqItem.view = context.coordinator.eqHost
+        tabView.addTabViewItem(eqItem)
+        tabView.addTabViewItem(context.coordinator.fxItem)
+        tabView.selectTabViewItem(at: 0)
+        return tabView
+    }
+
+    func updateNSView(_ tabView: NSTabView, context: Context) {
+        if selectedTab == .voiceFX && context.coordinator.fxHost == nil {
+            let host = NSHostingView(
+                rootView: AnyView(
+                    VoiceFXTabView()
+                        .environment(appModel)
+                )
+            )
+            host.sizingOptions = []
+            context.coordinator.fxHost = host
+            context.coordinator.fxItem.view = host
+        }
+        if context.coordinator.activeTab != selectedTab {
+            context.coordinator.activeTab = selectedTab
+            tabView.selectTabViewItem(at: selectedTab == .parametricEQ ? 0 : 1)
+        }
+    }
+}
+
+private struct ParametricEQTabView: View {
+    @Environment(AppModel.self) private var appModel
+    @State private var selectedBandID: UUID?
+    @AppStorage("showBandsPanel") private var showBandsPanel = true
+    let onShowProfileLibrary: () -> Void
+
+    var body: some View {
+        let libraryBinding = Binding<Bool>(
+            get: { false },
+            set: { if $0 { onShowProfileLibrary() } }
+        )
+        HStack(spacing: 0) {
             VStack(spacing: 10) {
                 EngineStatusBanner()
                     .padding(.horizontal)
@@ -117,7 +184,7 @@ struct ContentView: View {
                     ProfileControlStrip(
                         compact: false,
                         selectedBandID: $selectedBandID,
-                        showingProfileLibrary: $showingProfileLibrary
+                        showingProfileLibrary: libraryBinding
                     )
                     ProfileMetadataStrip()
                 }
@@ -137,9 +204,10 @@ struct ContentView: View {
                 .padding(.bottom, 12)
             }
             .padding(.top, 4)
-            .frame(minWidth: 440)
+            .frame(minWidth: 440, maxWidth: .infinity)
 
             if showBandsPanel {
+                Divider()
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Bands")
                         .font(.headline)
@@ -166,24 +234,21 @@ struct ContentView: View {
             }
         }
     }
+}
 
-    private var saveErrorTitle: String {
-        appModel.profileSaveError == nil ? "Couldn’t Save Mic Binding" : "Couldn’t Save Profile"
-    }
+private struct VoiceFXTabView: View {
+    @Environment(AppModel.self) private var appModel
 
-    private func clearSaveErrors() {
-        appModel.clearProfileSaveError()
-        appModel.clearMicBindingSaveError()
-    }
-
-    private func handleDroppedFiles(_ urls: [URL]) {
-        var failures: [String] = []
-        for url in urls {
-            if (try? appModel.importProfile(from: url)) != nil { continue }
-            failures.append(url.lastPathComponent)
-        }
-        if !failures.isEmpty {
-            dropErrorMessage = "Could not import: \(failures.joined(separator: ", ")). Files must be SonarVoice profile JSON."
+    var body: some View {
+        VStack(spacing: 0) {
+            EngineStatusBanner()
+                .padding(.horizontal)
+            VoiceFXView(
+                controller: appModel.voiceFX,
+                isEngineRunning: appModel.isProcessing,
+                onStartEngine: { appModel.startEngine() },
+                shortcutLegend: appModel.voiceFXShortcutLegend
+            )
         }
     }
 }

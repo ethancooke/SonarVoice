@@ -1,26 +1,137 @@
+import Observation
 import SwiftUI
+
+/// Tiny isolated observable model for the docked Voice FX guidance bar.
+/// Observed ONLY by `VoiceFXGuideBar` so hovering across controls never
+/// re-evaluates any slider or rack card.
+@MainActor
+@Observable
+final class VoiceFXHoverGuide {
+    var title: String = "Hover any (?) icon, section, or slider"
+    var detail: String = "Tips and recommended vocal ranges appear here instantly — or click any (?) for a popup card."
+
+    func show(title: String, detail: String) {
+        if self.title != title { self.title = title }
+        if self.detail != detail { self.detail = detail }
+    }
+
+    func reset() {
+        show(
+            title: "Hover any (?) icon, section, or slider",
+            detail: "Tips and recommended vocal ranges appear here instantly — or click any (?) for a popup card."
+        )
+    }
+}
+
+/// Interactive (?) help button that reliably opens a native popover on click
+/// OR short hover (~220 ms), avoiding macOS `.help()` delays inside ScrollViews.
+struct VoiceFXHelpButton: View {
+    let title: String
+    let text: String
+    let hoverGuide: VoiceFXHoverGuide?
+
+    @State private var showingPopover = false
+    @State private var isHovering = false
+    @State private var hoverTask: Task<Void, Never>?
+
+    var body: some View {
+        Button {
+            hoverTask?.cancel()
+            showingPopover.toggle()
+        } label: {
+            Image(systemName: isHovering || showingPopover ? "questionmark.circle.fill" : "questionmark.circle")
+                .font(.caption)
+                .foregroundStyle(isHovering || showingPopover ? Color.accentColor : Color.secondary)
+                .frame(width: 18, height: 18)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(text)
+        .accessibilityLabel("Help for \(title)")
+        .onHover { inside in
+            isHovering = inside
+            hoverTask?.cancel()
+            if inside {
+                hoverGuide?.show(title: title, detail: text)
+                hoverTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(220))
+                    guard !Task.isCancelled, isHovering else { return }
+                    showingPopover = true
+                }
+            } else {
+                showingPopover = false
+                hoverGuide?.reset()
+            }
+        }
+        .popover(isPresented: $showingPopover, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(title, systemImage: "info.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .frame(width: 280, alignment: .leading)
+        }
+    }
+}
+
+/// Pinned live guidance strip at the bottom of Voice FX — updates in 0 ms as
+/// you glide over any card, toggle, or slider.
+struct VoiceFXGuideBar: View {
+    let guide: VoiceFXHoverGuide
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Image(systemName: "questionmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(Color.accentColor)
+            Text(guide.title)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+            Text("—")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+            Text(guide.detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .overlay(alignment: .top) { Divider() }
+    }
+}
 
 struct VoiceFXCard<Content: View>: View {
     let title: String
     let iconName: String
     var helpText: String?
+    var hoverGuide: VoiceFXHoverGuide?
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Label(title, systemImage: iconName)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                if helpText != nil {
-                    Image(systemName: "questionmark.circle")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                if let helpText {
+                    VoiceFXHelpButton(title: title, text: helpText, hoverGuide: hoverGuide)
                 }
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
-            .help(helpText ?? "")
+            .onHover { inside in
+                guard let helpText else { return }
+                if inside { hoverGuide?.show(title: title, detail: helpText) } else { hoverGuide?.reset() }
+            }
 
             content()
         }
@@ -31,47 +142,55 @@ struct VoiceFXCard<Content: View>: View {
     }
 }
 
+/// Lightweight pure-SwiftUI module toggle header (avoids spawning AppKit NSSwitch
+/// instances per sub-module for instant tab switching).
 struct VoiceFXModuleSection<Badge: View, Content: View>: View {
     let controller: VoiceFXController
     let title: String
     let keyPath: WritableKeyPath<VoiceFXSettings, Bool>
     var helpText: String?
+    var hoverGuide: VoiceFXHoverGuide?
     let badge: Badge
     @ViewBuilder let content: () -> Content
 
-    init(
-        controller: VoiceFXController,
-        title: String,
-        keyPath: WritableKeyPath<VoiceFXSettings, Bool>,
-        helpText: String? = nil,
-        badge: Badge,
-        @ViewBuilder content: @escaping () -> Content
-    ) {
-        self.controller = controller
-        self.title = title
-        self.keyPath = keyPath
-        self.helpText = helpText
-        self.badge = badge
-        self.content = content
-    }
-
     var body: some View {
+        let isOn = controller.settings[keyPath: keyPath]
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Toggle(title, isOn: Binding(
-                    get: { controller.settings[keyPath: keyPath] },
-                    set: { val in controller.mutateSettings { $0[keyPath: keyPath] = val } }
-                ))
-                .font(.subheadline.weight(.medium))
+                Button {
+                    controller.mutateSettings { $0[keyPath: keyPath].toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(isOn ? Color.accentColor : Color.secondary.opacity(0.35))
+                            .frame(width: 9, height: 9)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(Color.primary.opacity(isOn ? 0.20 : 0.12), lineWidth: 0.75)
+                            )
+                        Text(title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(isOn ? Color.primary : Color.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : [.isButton])
 
+                if let helpText {
+                    VoiceFXHelpButton(title: title, text: helpText, hoverGuide: hoverGuide)
+                }
                 Spacer(minLength: 4)
                 badge
             }
             .contentShape(Rectangle())
-            .help(helpText ?? "")
+            .onHover { inside in
+                guard let helpText else { return }
+                if inside { hoverGuide?.show(title: title, detail: helpText) } else { hoverGuide?.reset() }
+            }
 
             VStack(spacing: 4) { content() }
-                .opacity(controller.settings[keyPath: keyPath] ? 1.0 : 0.55)
+                .opacity(isOn ? 1.0 : 0.50)
         }
     }
 }
@@ -82,16 +201,16 @@ extension VoiceFXModuleSection where Badge == EmptyView {
         title: String,
         keyPath: WritableKeyPath<VoiceFXSettings, Bool>,
         helpText: String? = nil,
+        hoverGuide: VoiceFXHoverGuide? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
-        self.init(
-            controller: controller,
-            title: title,
-            keyPath: keyPath,
-            helpText: helpText,
-            badge: EmptyView(),
-            content: content
-        )
+        self.controller = controller
+        self.title = title
+        self.keyPath = keyPath
+        self.helpText = helpText
+        self.hoverGuide = hoverGuide
+        self.badge = EmptyView()
+        self.content = content
     }
 }
 
@@ -132,21 +251,25 @@ struct VoiceFXSettingSlider: View {
     let controller: VoiceFXController
     let keyPath: WritableKeyPath<VoiceFXSettings, Double>
     let spec: VoiceFXSliderSpec
+    var hoverGuide: VoiceFXHoverGuide?
 
     init(
         _ controller: VoiceFXController,
         _ keyPath: WritableKeyPath<VoiceFXSettings, Double>,
-        _ spec: VoiceFXSliderSpec
+        _ spec: VoiceFXSliderSpec,
+        guide: VoiceFXHoverGuide? = nil
     ) {
         self.controller = controller
         self.keyPath = keyPath
         self.spec = spec
+        self.hoverGuide = guide
     }
 
     var body: some View {
         VoiceFXSliderRow(
             value: controller.settings[keyPath: keyPath],
             spec: spec,
+            hoverGuide: hoverGuide,
             onChange: { val, persist in
                 controller.mutateSettings(persist: persist) { $0[keyPath: keyPath] = val }
             }
@@ -154,12 +277,13 @@ struct VoiceFXSettingSlider: View {
     }
 }
 
-/// Leaf slider row with local `@State` drag isolation (`AGENTS.md`):
-/// applies live DSP edits while dragging (`persist = false`) and writes JSON
-/// only when the drag gesture finishes (`persist = true`).
+/// Pure-SwiftUI zero-AppKit-NSControl horizontal slider row with local `@State`
+/// drag isolation (`AGENTS.md`): mounts in microseconds (no NSSlider allocation),
+/// updates DSP live on drag (`persist = false`), persists once on release.
 struct VoiceFXSliderRow: View {
     let value: Double
     let spec: VoiceFXSliderSpec
+    var hoverGuide: VoiceFXHoverGuide?
     let onChange: (Double, Bool) -> Void
 
     @State private var draftValue: Double
@@ -168,50 +292,93 @@ struct VoiceFXSliderRow: View {
     init(
         value: Double,
         spec: VoiceFXSliderSpec,
+        hoverGuide: VoiceFXHoverGuide? = nil,
         onChange: @escaping (Double, Bool) -> Void
     ) {
         self.value = value
         self.spec = spec
+        self.hoverGuide = hoverGuide
         self.onChange = onChange
         self._draftValue = State(initialValue: value)
     }
 
     var body: some View {
         let displayValue = isDragging ? draftValue : value
+        let span = max(spec.range.upperBound - spec.range.lowerBound, 1e-9)
+        let fraction = min(max((displayValue - spec.range.lowerBound) / span, 0.0), 1.0)
+
         HStack(spacing: 8) {
             Text(spec.label)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .frame(width: 114, alignment: .leading)
-            Slider(value: sliderBinding, in: spec.range, onEditingChanged: handleEditingChanged)
-                .controlSize(.small)
-                .accessibilityLabel(spec.label)
+                .frame(width: 112, alignment: .leading)
+
+            GeometryReader { geo in
+                let width = max(geo.size.width, 1)
+                let thumbDiameter: CGFloat = 12
+                let usableWidth = max(width - thumbDiameter, 1)
+                let thumbX = CGFloat(fraction) * usableWidth
+
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(height: 4)
+                    Capsule()
+                        .fill(Color.accentColor)
+                        .frame(width: max(thumbDiameter * 0.5, thumbX + thumbDiameter * 0.5), height: 4)
+                    Circle()
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                        .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: isDragging ? 2.5 : 1.75))
+                        .frame(width: thumbDiameter, height: thumbDiameter)
+                        .offset(x: thumbX)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            isDragging = true
+                            let norm = min(max(Double((drag.location.x - thumbDiameter * 0.5) / usableWidth), 0.0), 1.0)
+                            let mapped = spec.range.lowerBound + norm * span
+                            draftValue = mapped
+                            onChange(mapped, false)
+                        }
+                        .onEnded { drag in
+                            let norm = min(max(Double((drag.location.x - thumbDiameter * 0.5) / usableWidth), 0.0), 1.0)
+                            let mapped = spec.range.lowerBound + norm * span
+                            draftValue = mapped
+                            isDragging = false
+                            onChange(mapped, true)
+                        }
+                )
+            }
+            .frame(height: 16)
+            .accessibilityElement()
+            .accessibilityLabel(spec.label)
+            .accessibilityValue(spec.format(displayValue))
+            .accessibilityAdjustableAction { direction in
+                let step = span * 0.05
+                let next = direction == .increment
+                    ? min(displayValue + step, spec.range.upperBound)
+                    : max(displayValue - step, spec.range.lowerBound)
+                draftValue = next
+                onChange(next, true)
+            }
+
             Text(spec.format(displayValue))
                 .font(.caption.monospacedDigit())
-                .frame(width: 60, alignment: .trailing)
+                .frame(width: 58, alignment: .trailing)
         }
         .contentShape(Rectangle())
         .help(spec.helpText)
+        .onHover { inside in
+            if inside { hoverGuide?.show(title: spec.label, detail: spec.helpText) } else { hoverGuide?.reset() }
+        }
         .onAppear { draftValue = value }
         .onChange(of: value) { _, next in
             if !isDragging { draftValue = next }
         }
-    }
-
-    private var sliderBinding: Binding<Double> {
-        Binding(
-            get: { isDragging ? draftValue : value },
-            set: { newValue in
-                draftValue = newValue
-                onChange(newValue, false)
-            }
-        )
-    }
-
-    private func handleEditingChanged(_ editing: Bool) {
-        isDragging = editing
-        if !editing { onChange(draftValue, true) }
     }
 }
 
